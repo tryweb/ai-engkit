@@ -438,6 +438,14 @@ VERSION_PATCHES: dict[str, tuple[Patch, ...]] = {
     # anchor checks remain fail-closed if the published tarball drifts.
     "2.7.2": PATCHES_V2,
     "2.8.0": PATCHES_V2_8_0,
+    # 2.8.1 keeps the v2.8 source shape: package-manager.js is byte-identical
+    # to 2.8.0; openchamber-routes.js gains systemd service update handling and
+    # routes.js gains MCP-skills config routes, both outside the guarded anchors.
+    # Verified against the published @openchamber/web@2.8.1 tarball (shasum
+    # 4d0aea89f2300f6af8b164f856b43adeb1401fb4) with the module's own
+    # check_version/classify: all three anchors unique, all classify as apply,
+    # and a second patcher run is a byte-identical no-op.
+    "2.8.1": PATCHES_V2_8_0,
 }
 
 

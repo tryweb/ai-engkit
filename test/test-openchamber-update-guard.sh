@@ -70,6 +70,7 @@ assert patcher['patches_for_version']('2.7.0') is patcher['PATCHES_V2']
 assert patcher['patches_for_version']('2.6.1') is patcher['PATCHES_V2']
 assert patcher['patches_for_version']('2.7.1') is patcher['PATCHES_V2']
 assert patcher['patches_for_version']('2.8.0') is patcher['PATCHES_V2_8_0']
+assert patcher['patches_for_version']('2.8.1') is patcher['PATCHES_V2_8_0']
 try:
     patcher['patches_for_version']('9.9.9')
 except patcher['PatchError']:
@@ -216,35 +217,44 @@ if [ -n "${OPENCHAMBER_270_PACKAGE_DIR:-}" ]; then
   assert_eq "2.7.0-second-run-byte-identical" "$SNAP6" "$(snapshot "$PKG6")"
 fi
 
-# Optionally exercise the published 2.8.0 package, whose compiled output moved
-# under build/server and whose self-update route moved into lib/self-update.
-if [ -n "${OPENCHAMBER_280_PACKAGE_DIR:-}" ]; then
-  echo "== 2.8.0 published package =="
-  PKG7="$(mktemp -d "$WORK/pkg.XXXXXX")"
-  cp -R "$OPENCHAMBER_280_PACKAGE_DIR/." "$PKG7/" || exit 2
-  TARGET_280=(
+# Optionally exercise published 2.8.x packages, whose compiled output lives
+# under build/server and whose self-update route lives in lib/self-update.
+# Opt-in so the default regression suite stays offline. Never edit the input.
+check_published_v28() { # $1 = version, $2 = package dir
+  local version="$1" src="$2" PKG7 f snap out9 rc9
+  local targets=(
     "build/server/lib/self-update/openchamber-routes.js"
     "build/server/lib/package-manager.js"
     "build/server/lib/opencode/routes.js"
   )
-  snapshot_280() {
+  snapshot_28() {
     local f
-    for f in "${TARGET_280[@]}"; do sha256sum "$PKG7/$f"; done
+    for f in "${targets[@]}"; do sha256sum "$PKG7/$f"; done
   }
-  out9="$(run_patch "$PKG7" "2.8.0" 2>&1)"; rc9=$?
-  assert_eq "2.8.0-patcher-succeeds" "0" "$rc9"
+  echo "== $version published package =="
+  PKG7="$(mktemp -d "$WORK/pkg.XXXXXX")"
+  cp -R "$src/." "$PKG7/" || exit 2
+  out9="$(run_patch "$PKG7" "$version" 2>&1)"; rc9=$?
+  assert_eq "$version-patcher-succeeds" "0" "$rc9"
   [ "$rc9" -ne 0 ] && echo "$out9" | sed 's/^/    | /'
-  for f in "${TARGET_280[@]}"; do
+  for f in "${targets[@]}"; do
     if grep -q 'AI-ENGKIT-UPDATE-GUARD: begin' "$PKG7/$f"; then
-      pass "2.8.0-guard-marker-present: $f"
+      pass "$version-guard-marker-present: $f"
     else
-      fail "2.8.0-guard-marker-present: $f"
+      fail "$version-guard-marker-present: $f"
     fi
   done
-  SNAP7="$(snapshot_280)"
-  out10="$(run_patch "$PKG7" "2.8.0" 2>&1)"; rc10=$?
-  assert_eq "2.8.0-second-run-succeeds" "0" "$rc10"
-  assert_eq "2.8.0-second-run-byte-identical" "$SNAP7" "$(snapshot_280)"
+  snap="$(snapshot_28)"
+  out9="$(run_patch "$PKG7" "$version" 2>&1)"; rc9=$?
+  assert_eq "$version-second-run-succeeds" "0" "$rc9"
+  assert_eq "$version-second-run-byte-identical" "$snap" "$(snapshot_28)"
+}
+
+if [ -n "${OPENCHAMBER_280_PACKAGE_DIR:-}" ]; then
+  check_published_v28 "2.8.0" "$OPENCHAMBER_280_PACKAGE_DIR"
+fi
+if [ -n "${OPENCHAMBER_281_PACKAGE_DIR:-}" ]; then
+  check_published_v28 "2.8.1" "$OPENCHAMBER_281_PACKAGE_DIR"
 fi
 
 echo ""
