@@ -1,6 +1,24 @@
 ## [Unreleased]
 
 
+## [1.26.1] - 2026-11-30
+
+### Added
+- Bump Compose 5.8.0 → 5.8.1, lean-ctx 3.12.7 → 3.12.8, CodeGraph 1.6.4 → 1.6.6
+
+### Fixed
+- Bump admin hono and smol-toml to patched releases
+
+### Documentation
+- Capture grype triage pitfalls and bundled reachability pattern
+- Add reachability first-pass notes for Go and Node findings
+- Add code-scanning triage and escalation packs
+
+### Changed
+- Upgrade Docker Compose from 5.8.0 to 5.8.1.
+- Upgrade lean-ctx from 3.12.7 to 3.12.8.
+- Upgrade CodeGraph from 1.6.4 to 1.6.6.
+
 ## [1.26.0] - 2026-11-27
 
 ### Added
@@ -2526,7 +2544,7 @@
 
 ## Format
 
-[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v1.26.0...HEAD
+[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v1.26.1...HEAD
 [0.3.0]: https://github.com/tryweb/ai-engkit/releases/tag/v0.3.0
 [0.3.3]: https://github.com/tryweb/ai-engkit/compare/v0.3.0...v0.3.3
 [0.5.0]: https://github.com/tryweb/ai-engkit/compare/v0.3.3...v0.5.0
@@ -2734,3 +2752,4 @@
 [1.25.0]: https://github.com/tryweb/ai-engkit/compare/v1.24.9...v1.25.0
 [1.25.1]: https://github.com/tryweb/ai-engkit/compare/v1.25.0...v1.25.1
 [1.26.0]: https://github.com/tryweb/ai-engkit/compare/v1.25.1...v1.26.0
+[1.26.1]: https://github.com/tryweb/ai-engkit/compare/v1.26.0...v1.26.1
