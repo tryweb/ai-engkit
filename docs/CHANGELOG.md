@@ -1,6 +1,16 @@
 ## [Unreleased]
 
 
+## [2.0.29] - 2026-11-30
+
+### Added
+- Bump Compose 5.8.0→5.8.1, OpenCode CLI 2.4.2→2.4.3, lean-ctx 3.12.7→3.12.8, codegraph 1.6.4→1.6.5
+- Support OpenChamber 2.8.1 in update guard and bump pin
+
+### Changed
+- Upgrade Docker Compose from 5.8.0 to 5.8.1.
+- Upgrade lean-ctx from 3.12.7 to 3.12.8.
+
 ## [2.0.28] - 2026-11-26
 
 ### Fixed
@@ -2619,7 +2629,7 @@
 
 ## Format
 
-[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.26...HEAD
+[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.29...HEAD
 [0.3.0]: https://github.com/tryweb/ai-engkit/releases/tag/v0.3.0
 [0.3.3]: https://github.com/tryweb/ai-engkit/compare/v0.3.0...v0.3.3
 [0.5.0]: https://github.com/tryweb/ai-engkit/compare/v0.3.3...v0.5.0
@@ -2825,6 +2835,6 @@
 [2.0.24]: https://github.com/tryweb/ai-engkit/compare/v2.0.23...v2.0.24
 [2.0.25]: https://github.com/tryweb/ai-engkit/compare/v2.0.24...v2.0.25
 [2.0.26]: https://github.com/tryweb/ai-engkit/compare/v2.0.25...v2.0.26
-[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.28...HEAD
+[2.0.27]: https://github.com/tryweb/ai-engkit/compare/v2.0.26...v2.0.27
 [2.0.28]: https://github.com/tryweb/ai-engkit/compare/v2.0.27...v2.0.28
-[2.0.27]: https://github.com/tryweb/ai-engkit/releases/tag/v2.0.27
+[2.0.29]: https://github.com/tryweb/ai-engkit/compare/v2.0.28...v2.0.29
