@@ -66,16 +66,17 @@ cell1() {
   # ~/.config/openchamber/managed-opencode/<pid>.json to .../web/<pid>.json
   # (2026-12-02): the reconciler waited out PROVIDER_WAIT_SECONDS and skipped,
   # which also starved the plugin-load check below. Guard the contract directly.
-  local started reconciled=0
+  local started count=0
   started="$(docker inspect -f '{{.State.StartedAt}}' ai-engkit-v2dev)"
   for _ in $(seq 1 30); do
-    if docker logs --since "$started" ai-engkit-v2dev 2>&1 | grep -q '^\[agent-models\] reconciled:'; then
-      reconciled=1
-      break
-    fi
+    # grep -c, not grep -q: docker logs keeps streaming while we poll, so an
+    # early grep exit sends SIGPIPE (exit 141) and `set -o pipefail` would
+    # report a match as a failure. Let grep read to the end instead.
+    count="$(docker logs --since "$started" ai-engkit-v2dev 2>&1 | grep -c '^\[agent-models\] reconciled:' || true)"
+    if [ "${count:-0}" -ge 1 ]; then break; fi
     sleep 2
   done
-  if [ "$reconciled" -ne 1 ]; then
+  if [ "${count:-0}" -lt 1 ]; then
     echo "FAIL: startup agent-model reconciliation never reported 'reconciled:' since container start" >&2
     docker logs --since "$started" ai-engkit-v2dev 2>&1 | grep '\[agent-models\]' | tail -5 >&2 || true
     return 1

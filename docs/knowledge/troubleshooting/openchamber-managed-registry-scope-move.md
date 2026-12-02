@@ -34,6 +34,7 @@ The registry file is the only advertised handoff between OpenChamber and externa
 - Startup reconciliation still runs before `openchamber logs`; a genuine absence of a managed endpoint still delays log streaming up to `PROVIDER_WAIT_SECONDS` (120s). The timeout message is now diagnosable instead of silent.
 - `find -printf` requires GNU find (Ubuntu-based image); the adapter is not portable to BSD/musl images as written.
 - cell1 now asserts the reconciler contract too, so a future registry move fails the cell with `startup agent-model reconciliation never reported 'reconciled:'` rather than only breaking plugins.
+- The wait reads the whole `docker logs` stream with `grep -c`. `grep -q` is wrong here: the container keeps writing (`openchamber logs` streams), so an early grep exit makes `docker logs` fail with SIGPIPE (141), and `set -o pipefail` turns a real match into a failure. That produced a false negative on a restart with reused volumes even though `[agent-models] reconciled:` had been logged 31s after start.
 
 ## Evidence
 
