@@ -1,6 +1,17 @@
 ## [Unreleased]
 
 
+## [1.26.2] - 2026-12-02
+
+### Added
+- Bump lean-ctx 3.12.8 → 3.12.10, glab 1.133.0 → 1.134.0, playwright 1.65.1 → 1.65.2, codegraph 1.6.6 → 1.6.7
+
+### Changed
+- Upgrade Playwright from 1.65.1 to 1.65.2.
+- Upgrade GitLab CLI from 1.133.0 to 1.134.0.
+- Upgrade lean-ctx from 3.12.8 to 3.12.10.
+- Upgrade CodeGraph from 1.6.6 to 1.6.7.
+
 ## [1.26.1] - 2026-11-30
 
 ### Added
@@ -2544,7 +2555,7 @@
 
 ## Format
 
-[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v1.26.1...HEAD
+[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v1.26.2...HEAD
 [0.3.0]: https://github.com/tryweb/ai-engkit/releases/tag/v0.3.0
 [0.3.3]: https://github.com/tryweb/ai-engkit/compare/v0.3.0...v0.3.3
 [0.5.0]: https://github.com/tryweb/ai-engkit/compare/v0.3.3...v0.5.0
@@ -2753,3 +2764,4 @@
 [1.25.1]: https://github.com/tryweb/ai-engkit/compare/v1.25.0...v1.25.1
 [1.26.0]: https://github.com/tryweb/ai-engkit/compare/v1.25.1...v1.26.0
 [1.26.1]: https://github.com/tryweb/ai-engkit/compare/v1.26.0...v1.26.1
+[1.26.2]: https://github.com/tryweb/ai-engkit/compare/v1.26.1...v1.26.2
