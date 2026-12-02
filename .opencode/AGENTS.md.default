@@ -99,26 +99,50 @@ explicit `bash -c` / `sh -c` wrapper forms are blocked.
 
 ### lean-ctx background shell completion
 
-Until completion notifications are supported and verified in the active MCP
-host, treat any `ctx_shell` response containing a `shell_*` job ID as poll-only,
-including foreground calls that automatically detach.
+There is **no push completion notification on either background path** — a
+`shell_*` job never pushes a notification today, and lean-ctx 3.12.10 does not
+push `notifications/tasks` either (no delivery route in rmcp yet). Treat every
+background response as **poll-only**, including foreground calls that
+automatically detach.
 
-- Save the job ID and query
+- **A. If the host declares MCP Tasks** (SEP-2663, `io.modelcontextprotocol/tasks`;
+  lean-ctx 3.12.10+): a `ctx_shell` start or auto-detach returns an MCP task
+  instead of the launch acknowledgement. The task id is the `shell_*` job id
+  plus its run generation (`shell_…@g<N>`), so rerunning a command is a new
+  task. Poll `tasks/get` at the advertised `pollIntervalMs` until terminal:
+  - Success returns, as the result, the same tool result
+    `ctx_shell(background_action="status")` returns.
+  - A non-zero exit or a timeout (exit 124) completes with `isError: true`.
+  - A cancelled job settles `cancelled` (`tasks/cancel` runs the
+    `background_action="cancel"` call through the same gates and kills the job).
+  - An evicted job or unknown task id is an explicit `-32602` error
+    (`errorCode` `background_job_not_found_or_expired` / `task_not_found`).
+- **B. Otherwise (host does not declare Tasks, or legacy API)**: the launch
+  response is `[background:shell_<hex> started — use
+  ctx_shell(background_action="status", job_id="shell_...") to poll …]`.
+  Save the job id and query
   `ctx_shell(background_action="status", job_id="shell_...")`
   until a terminal result or lookup error is returned.
-- Do not end the turn merely to wait for a completion notification.
-  A todo marked `in_progress` tracks work; it does not guarantee a wake-up.
-- Space status checks according to expected runtime; avoid tight polling.
-- Continue dependent steps only after checking the exit code and output,
-  then independently verifying the expected artifact or service state.
-  `completed` alone does not mean success.
-- If the job fails, is cancelled, times out, or becomes unavailable, resolve
-  or report that condition before proceeding. Do not blindly rerun a
-  state-changing command whose outcome is unknown.
+- Common rules for both paths:
+  - Do not end the turn merely to wait for a completion notification.
+    A todo marked `in_progress` tracks work; it does not guarantee a wake-up.
+  - Space polls according to expected runtime; avoid tight polling.
+  - Continue dependent steps only after checking the exit code and output,
+    then independently verifying the expected artifact or service state.
+    `completed` alone does not mean success.
+  - If the job fails, is cancelled, times out, or becomes unavailable, resolve
+    or report that condition before proceeding. Do not blindly rerun a
+    state-changing command whose outcome is unknown.
 - `shell_*` IDs belong to lean-ctx polling; do not confuse them with other
   background-job identifiers.
 
-Tracking: https://github.com/yvgude/lean-ctx/issues/1722
+Tracking: upstream issue https://github.com/yvgude/lean-ctx/issues/1722 is
+closed as completed in lean-ctx
+[v3.12.10](https://github.com/yvgude/lean-ctx/releases/tag/v3.12.10)
+(no push notifications yet; polling remains mandatory). The built V2 dev image
+reports lean-ctx 3.12.10; confirm `lean-ctx --version` in your own container
+before verifying the MCP Tasks path. Until the host is verified to declare MCP
+Tasks, path B remains the safe default.
 
 ### Defensive jq Usage
 
