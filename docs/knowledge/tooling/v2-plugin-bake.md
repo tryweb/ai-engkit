@@ -113,9 +113,12 @@ with `Could not resolve "@opencode/plugin"`).
   disabled startup reconciliation and stopped the plugins from loading; see
   `docs/knowledge/troubleshooting/openchamber-managed-registry-scope-move.md`.
   `test/test-v2.sh cell1` therefore (a) waits for the startup reconciler's
-  `[agent-models] reconciled:` line and (b) activates the workspace location on
-  the managed server itself before waiting for `setup start`, instead of racing
-  an implicit boot trigger. Each log is truncated first so a reused volume
+  `[agent-models] reconciled:` line and (b) activates a fresh unique location
+  (`mktemp -d /tmp/v2-cell1-XXXXXX`) on the managed server itself before
+  waiting for `setup start`, instead of racing an implicit boot trigger. A
+  repeat request for an already-active location returns a cached 200 without
+  re-running plugin setup, so the workspace directory itself cannot be reused
+  across re-runs on the same boot. Each log is truncated first so a reused volume
   cannot pass on a stale line.
 - `docker compose -f docker-compose.v2.yml config` parses after removing the
   `omo-config-v2` volume and the `OH_MY_OPENAGENT_VERSION` build arg.

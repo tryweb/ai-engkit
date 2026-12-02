@@ -23,7 +23,7 @@ Two independent symptoms shared one cause:
 
 - `scripts/reconcile-agent-models.sh`: `managed_endpoint()` now discovers registry entries across every layout the app has used — `<dir>/*.json` (<= 2.8.1) and `<dir>/*/*.json` (>= 2.8.2, any runtime scope) — sorted newest first, preferring an entry whose `pid` is still alive and falling back to a dead entry's port so a racing restart resolves on the next poll. The lifecycle-timeout message now names the directory, and a successful wait logs `[agent-models] managed OpenCode endpoint <url> ready for reconciliation`.
 - `test/test-agent-model-reconcile.sh`: added unit coverage for flat layout, scoped layout, newest-wins across layouts, live-pid preference over a newer dead entry, and "no registry entry yields no endpoint".
-- `test/test-v2.sh cell1`: waits for the reconciler's `[agent-models] reconciled:` line since container start, then truncates the plugin logs and activates `/home/devuser/workspace` on the managed server directly (`GET /api/location` with `x-opencode-directory`, basic auth from `OPENCODE_SERVER_PASSWORD`) before waiting for `setup start`. This no longer depends on an implicit boot trigger and cannot pass on a stale log line from a reused volume.
+- `test/test-v2.sh cell1`: waits for the reconciler's `[agent-models] reconciled:` line since container start, then truncates the plugin logs and activates a fresh unique directory (`mktemp -d /tmp/v2-cell1-XXXXXX`) on the managed server directly (`GET /api/location` with `x-opencode-directory`, basic auth from `OPENCODE_SERVER_PASSWORD`) before waiting for `setup start`. A fresh directory is required, not the workspace: a repeat request for an already-active location returns a cached 200 without re-running plugin setup, so re-running cell1 on the same boot against the workspace would time out. This no longer depends on an implicit boot trigger and cannot pass on a stale log line from a reused volume.
 
 ## Why It Works
 
@@ -46,7 +46,11 @@ The registry file is the only advertised handoff between OpenChamber and externa
 - Fixed in CI run `46833017608` (`dafd5dd`): `V2 Integration Tests` green, cell log shows
   `PASS: startup agent-model reconciliation ran (managed registry discovered)`,
   `PASS: activated workspace location on the managed OpenCode server`, and both
-  `PASS: <id> plugin loaded (setup start logged)`.
+  `PASS: <id> plugin loaded (setup start logged)`. Follow-up: the workspace
+  activation was replaced with a fresh unique directory per run, because a
+  repeat request for the already-active workspace location returns a cached
+  200 without setup — re-running cell1 on the same boot timed out. Verified
+  with two consecutive same-boot cell1 runs plus a fresh-restart run.
 
 ## Related Files
 

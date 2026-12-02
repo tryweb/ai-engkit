@@ -94,11 +94,18 @@ cell1() {
   echo "PASS: v2 plugins deployed to global plugins dir"
 
   # Prove they actually LOAD, not just deploy: each baked plugin appends
-  # "setup start" to its log when OpenCode activates a location. OpenChamber
+  # "setup start" to its log when OpenCode boots a location. OpenChamber
   # 2.8.2 stopped requesting a location at boot by itself, so request one on the
   # managed server exactly as OpenChamber does (GET /api/location with
   # x-opencode-directory) instead of racing boot. Truncate first so a volume
   # reused across boots cannot pass on a stale line.
+  # NOTE: activate a FRESH unique directory every run, not the workspace. A
+  # repeat request for an already-active location returns a cached 200 without
+  # re-running plugin setup (observed: second activation of
+  # /home/devuser/workspace in the same boot logged nothing for 60s), which
+  # would make a re-run on the same boot fail. Every new location boots
+  # location services and loads the global plugins, so a unique dir keeps the
+  # assertion deterministic across re-runs.
   docker exec ai-engkit-v2dev sh -c '
     logdir=/home/devuser/.local/share/opencode/log
     : > "$logdir/b1-routing.log" 2>/dev/null || true
@@ -114,18 +121,21 @@ cell1() {
       fi
     done
     [ -n "$port" ] || { echo "FAIL: no live managed OpenCode registry entry under $registry" >&2; exit 1; }
+    freshdir=$(mktemp -d /tmp/v2-cell1-XXXXXX)
+    encdir=$(printf "%s" "$freshdir" | sed "s|/|%2F|g")
     pw=$(printenv OPENCODE_SERVER_PASSWORD 2>/dev/null || true)
     [ -n "$pw" ] || pw=$(sed -n "s/^OPENCODE_SERVER_PASSWORD=//p" /home/devuser/.env 2>/dev/null | tail -1)
     if [ -n "$pw" ]; then
       curl -fsS -m 10 -H "Authorization: Basic $(printf "opencode:%s" "$pw" | base64 -w0)" \
-        -H "x-opencode-directory: %2Fhome%2Fdevuser%2Fworkspace" \
+        -H "x-opencode-directory: $encdir" \
         "http://127.0.0.1:$port/api/location" >/dev/null
     else
-      curl -fsS -m 10 -H "x-opencode-directory: %2Fhome%2Fdevuser%2Fworkspace" \
+      curl -fsS -m 10 -H "x-opencode-directory: $encdir" \
         "http://127.0.0.1:$port/api/location" >/dev/null
     fi
+    echo "activated fresh location $freshdir on managed OpenCode :$port"
   '
-  echo "PASS: activated workspace location on the managed OpenCode server"
+  echo "PASS: activated a fresh location on the managed OpenCode server"
   for p in b1-routing m3-enforcer; do
     loaded=0
     for _ in $(seq 1 30); do
