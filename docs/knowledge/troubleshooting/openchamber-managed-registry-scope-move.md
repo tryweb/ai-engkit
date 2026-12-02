@@ -43,6 +43,10 @@ The registry file is the only advertised handoff between OpenChamber and externa
 - 2.8.2 with only the registry glob widened: `[agent-models] reconciled: changed=0 applied=0 failed=0` and both plugins loaded again.
 - Forcing a location on 2.8.2 without the reconciler fix: `GET /api/location` (header `x-opencode-directory: %2Fhome%2Fdevuser%2Fworkspace`) returned 200 and wrote 28 `b1-routing` / 6 `m3-enforcer` log lines.
 - `bash test/test-agent-model-reconcile.sh`: `pass=14 fail=0`.
+- Fixed in CI run `46833017608` (`dafd5dd`): `V2 Integration Tests` green, cell log shows
+  `PASS: startup agent-model reconciliation ran (managed registry discovered)`,
+  `PASS: activated workspace location on the managed OpenCode server`, and both
+  `PASS: <id> plugin loaded (setup start logged)`.
 
 ## Related Files
 
