@@ -446,6 +446,15 @@ VERSION_PATCHES: dict[str, tuple[Patch, ...]] = {
     # check_version/classify: all three anchors unique, all classify as apply,
     # and a second patcher run is a byte-identical no-op.
     "2.8.1": PATCHES_V2_8_0,
+    # 2.8.2 keeps the v2.8 source shape: all three guarded files changed, but the
+    # drift sits outside the anchors (usage-reporting / Do-Not-Track plumbing in
+    # openchamber-routes.js and package-manager.js; settings set-aside and
+    # provider-removal helpers in routes.js). Verified against the published
+    # @openchamber/web@2.8.2 tarball (shasum
+    # b28aeedc91a79130e6f312eeafefe4918391bf83) with the module's own
+    # check_version/classify: all three anchors unique, all classify as apply,
+    # and a second patcher run is a byte-identical no-op.
+    "2.8.2": PATCHES_V2_8_0,
 }
 
 

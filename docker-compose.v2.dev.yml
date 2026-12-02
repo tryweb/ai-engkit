@@ -21,9 +21,9 @@ services:
         # V2 image build args (no OMO runtime).
         - OPENCODE_CLI_PACKAGE=${OPENCODE_CLI_PACKAGE:-@opencode/cli}
         - OPENCODE_CLI_VERSION=${OPENCODE_CLI_VERSION:-2.4.3}
-        - OPENCHAMBER_VERSION=2.8.1
+        - OPENCHAMBER_VERSION=2.8.2
         - BUILDX_VERSION=0.39.1
-        - GLAB_VERSION=1.133.0
+        - GLAB_VERSION=1.134.0
         - AI_ENGKIT_VERSION=v2dev
     container_name: ai-engkit-v2dev
     ports:

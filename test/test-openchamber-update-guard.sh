@@ -71,6 +71,7 @@ assert patcher['patches_for_version']('2.6.1') is patcher['PATCHES_V2']
 assert patcher['patches_for_version']('2.7.1') is patcher['PATCHES_V2']
 assert patcher['patches_for_version']('2.8.0') is patcher['PATCHES_V2_8_0']
 assert patcher['patches_for_version']('2.8.1') is patcher['PATCHES_V2_8_0']
+assert patcher['patches_for_version']('2.8.2') is patcher['PATCHES_V2_8_0']
 try:
     patcher['patches_for_version']('9.9.9')
 except patcher['PatchError']:
@@ -255,6 +256,9 @@ if [ -n "${OPENCHAMBER_280_PACKAGE_DIR:-}" ]; then
 fi
 if [ -n "${OPENCHAMBER_281_PACKAGE_DIR:-}" ]; then
   check_published_v28 "2.8.1" "$OPENCHAMBER_281_PACKAGE_DIR"
+fi
+if [ -n "${OPENCHAMBER_282_PACKAGE_DIR:-}" ]; then
+  check_published_v28 "2.8.2" "$OPENCHAMBER_282_PACKAGE_DIR"
 fi
 
 echo ""
