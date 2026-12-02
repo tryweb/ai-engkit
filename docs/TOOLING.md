@@ -56,7 +56,7 @@ OUT="$PWD/.omo/evidence/lean-ctx-reliability-gate/re-enable-candidate"
 
 These commands do not themselves re-enable routing. Review `$OUT/verdict.json`; routing remains disabled unless the deterministic verdict is `retain` and repository guidance is deliberately updated.
 
-See `.opencode/AGENTS.md.default` for the generated user guidance and `docs/knowledge/tooling/lean-ctx-shell-silent-write-drop.md` for the verified silent-write failure boundary.
+See `.opencode/AGENTS.md.default` for the generated user guidance and `docs/knowledge/tooling/lean-ctx-shell-silent-write-drop.md` for the verified silent-write failure boundary. lean-ctx 3.12.10 adds server-side MCP Tasks (SEP-2663) for background `ctx_shell` jobs when the host declares the extension, but pushes no completion notification — background results stay poll-only on both the legacy `background_action="status"` path and the `tasks/get` path; see `docs/knowledge/tooling/lean-ctx-shell-background-no-notification.md`.
 
 ## Built-in Developer CLI Tools
 

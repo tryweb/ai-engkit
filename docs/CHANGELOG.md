@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+### Documentation
+- Align background-shell agent guidance and knowledge with lean-ctx 3.12.10 MCP Tasks (poll-only on both paths, legacy fallback unchanged)
+
 
 ## [1.26.2] - 2026-12-02
 

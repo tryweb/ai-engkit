@@ -46,6 +46,14 @@ effective from the next image rebuild):
    `@ai-engkit` block from `~/.config/opencode/AGENTS.md` and let the next
    container start re-append the current default — or paste the corrected
    sections directly into the user file.
+3. Verify through the dev image loop: the unit tests
+   (`entrypoint.d/02-init-config.test.sh`) cover the sync function but not the
+   image bake. Build the dev image from the checkout
+   (`docker compose -p dev -f docker-compose.dev.yml build ai-dev`), recreate
+   the dev services (`... up -d ai-dev ai-admin`), then diff the managed block
+   inside the fresh container against the repo template. Expect the new
+   section present, the old wording gone, and an empty diff. Only this loop
+   proves a template edit reaches live sessions end to end.
 
 ## Why It Works
 
@@ -72,6 +80,11 @@ restores update capability while keeping idempotency.
   `.opencode/AGENTS.md.default` showed all three newer sections absent and an
   orphaned older `Defensive jq Usage` copy retained.
 - Entry-point logic quoted verbatim from `/entrypoint.d/02-init-config.sh`.
+- Dev-loop verification (2026-12-02, lean-ctx 3.12.10 MCP Tasks guidance
+  change): rebuilt `ai-engkit-ai-dev` (`Built`, exit 0), recreated
+  `ai-engkit-dev`; the live `~/.config/opencode/AGENTS.md` gained the new
+  section, old wording count dropped to 0, and the managed block diffed empty
+  against the repo template.
 
 ## Related Files
 
@@ -80,6 +93,8 @@ restores update capability while keeping idempotency.
 - `Dockerfile` (~line 260, COPY + comment)
 - `~/.config/opencode/AGENTS.md` (live injected file)
 - `docs/knowledge/troubleshooting/lean-ctx-triage-blinds-diagnostic-output.md` (companion: triage behavior)
+- `docs/knowledge/tooling/lean-ctx-shell-background-no-notification.md` (the
+  template change that exercised this verification loop)
 
 ## Tags
 
