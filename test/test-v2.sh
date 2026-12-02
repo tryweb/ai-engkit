@@ -8,6 +8,11 @@ set -euo pipefail
 
 CHAMBER_V2DEV_PORT="${CHAMBER_V2DEV_PORT:-8003}"
 ADMIN_V2DEV_PORT="${ADMIN_V2DEV_PORT:-8083}"
+# Host that publishes the compose ports. CI runs on the Docker host itself, so
+# "localhost" is correct there; a Docker-out-of-Docker shell must point this at
+# the host (host.docker.internal) because published ports bind on the host
+# namespace, not the dev container's.
+CHAMBER_V2DEV_HOST="${CHAMBER_V2DEV_HOST:-localhost}"
 
 # --------------------------------------------------
 # Cell stubs — real assertions come later
@@ -55,6 +60,28 @@ cell1() {
   docker exec ai-engkit-v2dev grep -q 'action: context7_' /home/devuser/workspace/.opencode/agents/librarian.md
   echo "PASS: seeded librarian grants context7_* (v2 permissions array)"
 
+  # Startup reconciliation is what activates an OpenCode location at boot on
+  # 2.8.2+ (it also keeps agent models in sync). It went silent when OpenChamber
+  # moved the managed process registry from
+  # ~/.config/openchamber/managed-opencode/<pid>.json to .../web/<pid>.json
+  # (2026-12-02): the reconciler waited out PROVIDER_WAIT_SECONDS and skipped,
+  # which also starved the plugin-load check below. Guard the contract directly.
+  local started reconciled=0
+  started="$(docker inspect -f '{{.State.StartedAt}}' ai-engkit-v2dev)"
+  for _ in $(seq 1 30); do
+    if docker logs --since "$started" ai-engkit-v2dev 2>&1 | grep -q '^\[agent-models\] reconciled:'; then
+      reconciled=1
+      break
+    fi
+    sleep 2
+  done
+  if [ "$reconciled" -ne 1 ]; then
+    echo "FAIL: startup agent-model reconciliation never reported 'reconciled:' since container start" >&2
+    docker logs --since "$started" ai-engkit-v2dev 2>&1 | grep '\[agent-models\]' | tail -5 >&2 || true
+    return 1
+  fi
+  echo "PASS: startup agent-model reconciliation ran (managed registry discovered)"
+
   # Baked V2 plugins: self-contained bundles shipped in the image and deployed
   # to the global OpenCode config plugins dir at boot (v2-plugin-bake.md).
   docker exec ai-engkit-v2dev test -f /opt/opencode/v2-plugins/b1-routing.js
@@ -66,8 +93,38 @@ cell1() {
   echo "PASS: v2 plugins deployed to global plugins dir"
 
   # Prove they actually LOAD, not just deploy: each baked plugin appends
-  # "setup start" to its log under the opencode data volume when the managed
-  # OpenCode server loads it (see v2-plugin-bake.md). Bounded wait for first load.
+  # "setup start" to its log when OpenCode activates a location. OpenChamber
+  # 2.8.2 stopped requesting a location at boot by itself, so request one on the
+  # managed server exactly as OpenChamber does (GET /api/location with
+  # x-opencode-directory) instead of racing boot. Truncate first so a volume
+  # reused across boots cannot pass on a stale line.
+  docker exec ai-engkit-v2dev sh -c '
+    logdir=/home/devuser/.local/share/opencode/log
+    : > "$logdir/b1-routing.log" 2>/dev/null || true
+    : > "$logdir/m3-enforcer.log" 2>/dev/null || true
+    registry=/home/devuser/.config/openchamber/managed-opencode
+    port=""
+    for f in $(find "$registry" -maxdepth 2 -type f -name "*.json" -printf "%T@ %p\n" 2>/dev/null | sort -rn | cut -d" " -f2-); do
+      pid=$(jq -r ".pid // empty" "$f" 2>/dev/null)
+      candidate=$(jq -r ".port // empty" "$f" 2>/dev/null)
+      if [ -n "$candidate" ] && [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        port=$candidate
+        break
+      fi
+    done
+    [ -n "$port" ] || { echo "FAIL: no live managed OpenCode registry entry under $registry" >&2; exit 1; }
+    pw=$(printenv OPENCODE_SERVER_PASSWORD 2>/dev/null || true)
+    [ -n "$pw" ] || pw=$(sed -n "s/^OPENCODE_SERVER_PASSWORD=//p" /home/devuser/.env 2>/dev/null | tail -1)
+    if [ -n "$pw" ]; then
+      curl -fsS -m 10 -H "Authorization: Basic $(printf "opencode:%s" "$pw" | base64 -w0)" \
+        -H "x-opencode-directory: %2Fhome%2Fdevuser%2Fworkspace" \
+        "http://127.0.0.1:$port/api/location" >/dev/null
+    else
+      curl -fsS -m 10 -H "x-opencode-directory: %2Fhome%2Fdevuser%2Fworkspace" \
+        "http://127.0.0.1:$port/api/location" >/dev/null
+    fi
+  '
+  echo "PASS: activated workspace location on the managed OpenCode server"
   for p in b1-routing m3-enforcer; do
     loaded=0
     for _ in $(seq 1 30); do
@@ -78,14 +135,15 @@ cell1() {
       sleep 2
     done
     if [ "$loaded" -ne 1 ]; then
-      echo "FAIL: $p plugin did not log 'setup start' within 60s (not loaded)" >&2
+      echo "FAIL: $p plugin did not log 'setup start' within 60s of location activation (not loaded)" >&2
       return 1
     fi
     echo "PASS: $p plugin loaded (setup start logged)"
   done
 
-  # Reachable base: localhost works from a host shell; from inside a sibling
-  # container (DooD) use the compose bridge gateway instead
+  # Reachable base: the compose ports are published on the Docker host — that is
+  # the local shell in CI, or $CHAMBER_V2DEV_HOST under Docker-out-of-Docker.
+  # From a sibling container (DooD) the compose bridge gateway also answers.
   local base="" gw
   # Derive the gateway from ai-dev's own network attachment: the compose
   # project name (v2dev here, v2 for prod) decides the network name, so a
@@ -99,8 +157,8 @@ cell1() {
   fi
   # Containers can be running before OpenChamber finishes starting.
   for _ in $(seq 1 30); do
-    if curl -sf -m 2 -o /dev/null "http://localhost:${CHAMBER_V2DEV_PORT}/"; then
-      base="http://localhost:${CHAMBER_V2DEV_PORT}"
+    if curl -sf -m 2 -o /dev/null "http://${CHAMBER_V2DEV_HOST}:${CHAMBER_V2DEV_PORT}/"; then
+      base="http://${CHAMBER_V2DEV_HOST}:${CHAMBER_V2DEV_PORT}"
       break
     elif [ -n "$gw" ] && curl -sf -m 2 -o /dev/null "http://${gw}:${CHAMBER_V2DEV_PORT}/"; then
       base="http://${gw}:${CHAMBER_V2DEV_PORT}"

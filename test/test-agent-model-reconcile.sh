@@ -63,6 +63,48 @@ else
   bad "adapter waits for explicit lifecycle health"
 fi
 
+# Managed registry discovery must survive OpenChamber layout changes:
+# <= 2.8.1 wrote $MANAGED_DIR/<pid>.json, 2.8.2 writes
+# $MANAGED_DIR/web/<pid>.json (and desktop*/... for the desktop runtime).
+registry_home="$(mktemp -d)"
+REG_DIR="$registry_home/.config/openchamber/managed-opencode"
+mkdir -p "$REG_DIR/web"
+live_pid=$$
+dead_pid="$(sh -c 'echo $$')"
+
+endpoint_for() { # endpoint_for <home>
+  HOME="$1" bash -c 'source "$1" >/dev/null 2>&1; managed_endpoint' _ \
+    "${SCRIPT_DIR}/scripts/reconcile-agent-models.sh" 2>/dev/null
+}
+
+write_entry() { # write_entry <path> <pid> <port>
+  printf '{"pid": %s, "port": %s}\n' "$2" "$3" >"$1"
+}
+
+write_entry "$REG_DIR/flat.json" "$live_pid" 4567
+assert_eq "flat registry (<= 2.8.1)" \
+  "http://127.0.0.1:4567" "$(endpoint_for "$registry_home")"
+
+rm -f "$REG_DIR/flat.json"
+write_entry "$REG_DIR/web/scoped.json" "$live_pid" 4568
+assert_eq "scoped registry (>= 2.8.2)" \
+  "http://127.0.0.1:4568" "$(endpoint_for "$registry_home")"
+
+write_entry "$REG_DIR/flat.json" "$live_pid" 4569
+touch -d '2020-01-01 00:00:00' "$REG_DIR/flat.json"
+assert_eq "newest entry wins across layouts" \
+  "http://127.0.0.1:4568" "$(endpoint_for "$registry_home")"
+
+write_entry "$REG_DIR/web/newer-dead.json" "$dead_pid" 4570
+touch "$REG_DIR/web/newer-dead.json"
+assert_eq "live pid preferred over newer dead entry" \
+  "http://127.0.0.1:4568" "$(endpoint_for "$registry_home")"
+
+rm -rf "$REG_DIR"
+assert_eq "no registry entry yields no endpoint" \
+  "" "$(endpoint_for "$registry_home")"
+rm -rf "$registry_home"
+
 rm -f "$FIXTURE"
 echo "pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]

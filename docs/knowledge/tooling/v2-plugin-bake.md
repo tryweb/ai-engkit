@@ -97,10 +97,26 @@ with `Could not resolve "@opencode/plugin"`).
   `V2 plugins deployed to ... b1-routing.js m3-enforcer.js`) **and that they
   actually load**: each plugin appends `setup start` to
   `~/.local/share/opencode/log/<id>.log` when the managed OpenCode server loads
-  it, and cell1 waits (up to 60s) for that marker. "Deployed" and "loaded"
-  remain separate claims, but both are now asserted in CI. Confirmed in CI run
-  `37862545802`: cell1 logged `PASS: b1-routing plugin loaded (setup start
-  logged)` and `PASS: m3-enforcer plugin loaded (setup start logged)`.
+  it. "Deployed" and "loaded" remain separate claims, but both are now asserted
+  in CI. Confirmed in CI run `37862545802`: cell1 logged `PASS: b1-routing
+  plugin loaded (setup start logged)` and `PASS: m3-enforcer plugin loaded
+  (setup start logged)`.
+- Load timing (OpenCode 2.4.x + OpenChamber 2.8.2, 2026-12-02): OpenCode V2
+  loads global plugins lazily, per location. `opencode serve` alone (with or
+  without the managed config) does **not** run plugin setup; a location request
+  (`GET /api/location` or any directory-scoped endpoint such as `/api/plugin`,
+  `/api/agent`) is what loads them. OpenChamber 2.8.2 no longer issues such a
+  request at boot on its own — the boot-time activation observed on 2.8.1 came
+  from `scripts/reconcile-agent-models.sh`, whose first provider/agent probes
+  activate a location. That is why a registry-layout change in 2.8.2 (flat
+  `managed-opencode/*.json` -> `managed-opencode/web/*.json`) both silently
+  disabled startup reconciliation and stopped the plugins from loading; see
+  `docs/knowledge/troubleshooting/openchamber-managed-registry-scope-move.md`.
+  `test/test-v2.sh cell1` therefore (a) waits for the startup reconciler's
+  `[agent-models] reconciled:` line and (b) activates the workspace location on
+  the managed server itself before waiting for `setup start`, instead of racing
+  an implicit boot trigger. Each log is truncated first so a reused volume
+  cannot pass on a stale line.
 - `docker compose -f docker-compose.v2.yml config` parses after removing the
   `omo-config-v2` volume and the `OH_MY_OPENAGENT_VERSION` build arg.
 

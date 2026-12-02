@@ -125,7 +125,8 @@ The `__archived__` prefix is a namespace convention, not a deletion marker — a
 - `~/.config/openchamber/settings.json` — OpenChamber settings (projects[], pinned directories)
 - `~/.config/openchamber/sessions-directories.json` — Session UI folder organization
 - `~/.config/openchamber/projects/path_<base64(path)>.json` — Per-project settings (scheduled tasks, icons)
-- `~/.config/openchamber/managed-opencode/*.json` — OpenCode process registry (not project-scoped)
+- `~/.config/openchamber/managed-opencode/<pid>.json` — OpenCode process registry as written by OpenChamber <= 2.8.1 (flat, not project-scoped)
+- `~/.config/openchamber/managed-opencode/<scope>/<pid>.json` — process registry since OpenChamber 2.8.2, scoped per runtime (`web/`, `desktop/`, `desktop-<id>/`); entries carry a `scope` field matching their directory. Readers must search both layouts.
 
 ## Tags
 

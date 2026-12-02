@@ -1,0 +1,61 @@
+# OpenChamber 2.8.2 Moved the Managed OpenCode Registry, Silently Disabling Startup Reconciliation
+
+## Context
+
+The V2 image runs `CMD openchamber serve && /opt/ai-engkit/scripts/reconcile-agent-models.sh && exec openchamber logs`. The adapter waits for the managed OpenCode server, then invokes the shared agent-model reconciler. OpenChamber writes a pid/port registry file for every managed OpenCode process; the adapter used that file to find the endpoint.
+
+## Problem
+
+After bumping `@openchamber/web` from 2.8.1 to 2.8.2 (commit `b6afd23`), CI run `46822688045` failed in `V2 Integration Tests`:
+
+```text
+FAIL: b1-routing plugin did not log 'setup start' within 60s (not loaded)
+```
+
+The container log dump showed the compose command, `daemon running`, and then nothing for 60 seconds — no `[agent-models]` output at all. Locally the same image reproduced it: OpenChamber served on :3000, the managed OpenCode server started, but no plugin ever ran `setup start`.
+
+Two independent symptoms shared one cause:
+
+1. **Startup reconciliation never ran.** `managed_endpoint()` globbed `~/.config/openchamber/managed-opencode/*.json`. Since 2.8.2, OpenChamber writes `~/.config/openchamber/managed-opencode/<scope>/<pid>.json` (`web/` for the server runtime, `desktop[-<id>]/` for the desktop runtime) and tags each entry with a matching `scope` field. The flat glob matched nothing, so `wait_for_lifecycle` polled silently for `PROVIDER_WAIT_SECONDS` (120s) and then logged `lifecycle not ready ... skipping startup reconciliation`.
+2. **Plugins never loaded.** OpenCode V2 loads global plugins lazily, per location: `opencode serve` alone does not run plugin setup, and `/api/location` or any directory-scoped endpoint does. OpenChamber 2.8.2 issues no location request at boot; the boot-time activation seen on 2.8.1 came from the reconciler's provider/agent probes. With the adapter dead, nothing activated a location, so the baked plugins stayed unloaded — and because `openchamber logs` is chained after the adapter, no log lines appeared either.
+
+## Solution
+
+- `scripts/reconcile-agent-models.sh`: `managed_endpoint()` now discovers registry entries across every layout the app has used — `<dir>/*.json` (<= 2.8.1) and `<dir>/*/*.json` (>= 2.8.2, any runtime scope) — sorted newest first, preferring an entry whose `pid` is still alive and falling back to a dead entry's port so a racing restart resolves on the next poll. The lifecycle-timeout message now names the directory, and a successful wait logs `[agent-models] managed OpenCode endpoint <url> ready for reconciliation`.
+- `test/test-agent-model-reconcile.sh`: added unit coverage for flat layout, scoped layout, newest-wins across layouts, live-pid preference over a newer dead entry, and "no registry entry yields no endpoint".
+- `test/test-v2.sh cell1`: waits for the reconciler's `[agent-models] reconciled:` line since container start, then truncates the plugin logs and activates `/home/devuser/workspace` on the managed server directly (`GET /api/location` with `x-opencode-directory`, basic auth from `OPENCODE_SERVER_PASSWORD`) before waiting for `setup start`. This no longer depends on an implicit boot trigger and cannot pass on a stale log line from a reused volume.
+
+## Why It Works
+
+The registry file is the only advertised handoff between OpenChamber and external adapters; searching both layouts keeps the adapter working across the upstream move without pinning a single version. Preferring a live pid tolerates leftovers from an earlier runtime scope (for example a stale `web/` entry after switching to the desktop runtime). The explicit location request reproduces exactly what OpenChamber does on first use, so the plugin assertion still exercises the managed server and its managed config rather than a separate CLI process.
+
+## Side Effects / Tradeoffs
+
+- Startup reconciliation still runs before `openchamber logs`; a genuine absence of a managed endpoint still delays log streaming up to `PROVIDER_WAIT_SECONDS` (120s). The timeout message is now diagnosable instead of silent.
+- `find -printf` requires GNU find (Ubuntu-based image); the adapter is not portable to BSD/musl images as written.
+- cell1 now asserts the reconciler contract too, so a future registry move fails the cell with `startup agent-model reconciliation never reported 'reconciled:'` rather than only breaking plugins.
+
+## Evidence
+
+- 2.8.1 (same container, same volumes, same settings) loaded both plugins ~4s after boot: `[b1-routing] 2026-12-02T07:02:35.928Z setup start`, with OpenCode log `location services booted directory=/home/devuser`.
+- 2.8.2 boot produced no plugin log lines and no `location services booted` for the managed server; `docker inspect` showed the registry at `~/.config/openchamber/managed-opencode/web/449.json`.
+- 2.8.2 with only the registry glob widened: `[agent-models] reconciled: changed=0 applied=0 failed=0` and both plugins loaded again.
+- Forcing a location on 2.8.2 without the reconciler fix: `GET /api/location` (header `x-opencode-directory: %2Fhome%2Fdevuser%2Fworkspace`) returned 200 and wrote 28 `b1-routing` / 6 `m3-enforcer` log lines.
+- `bash test/test-agent-model-reconcile.sh`: `pass=14 fail=0`.
+
+## Related Files
+
+- `scripts/reconcile-agent-models.sh`
+- `test/test-agent-model-reconcile.sh`
+- `test/test-v2.sh` (cell1)
+- `docs/knowledge/tooling/v2-plugin-bake.md`
+- `docs/knowledge/tooling/openchamber-project-data-architecture.md`
+
+## Tags
+
+- openchamber-2.8.2
+- managed-opencode
+- process-registry
+- startup-reconciliation
+- plugin-load
+- ci-cell1

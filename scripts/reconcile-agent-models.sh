@@ -13,13 +13,39 @@ basic_auth() {
   printf 'opencode:%s' "${OPENCODE_SERVER_PASSWORD:-}" | base64 -w0
 }
 
-# managed_endpoint - URL of the newest managed OpenCode server instance.
+# registry_entries - managed pid/port files, newest first, across every layout
+# OpenChamber has used. <= 2.8.1 wrote a flat registry
+# ($MANAGED_DIR/<pid>.json); 2.8.2 scopes entries per runtime
+# ($MANAGED_DIR/web/<pid>.json, $MANAGED_DIR/desktop[-<id>]/<pid>.json), so a
+# flat-only glob finds nothing and startup reconciliation silently waits out
+# PROVIDER_WAIT_SECONDS (openchamber#2.8.2 registry move, 2026-12-02).
+registry_entries() {
+  local -a entries=()
+  mapfile -t entries < <(
+    find "${MANAGED_DIR}" -maxdepth 2 -type f -name '*.json' -printf '%T@ %p\n' 2>/dev/null \
+      | sort -rn | cut -d' ' -f2-
+  )
+  printf '%s\n' "${entries[@]}"
+}
+
+# managed_endpoint - URL of the newest managed OpenCode server instance whose
+# pid is still alive; falls back to a dead entry's port so a racing restart
+# still resolves on the next poll.
 managed_endpoint() {
-  local file port
-  file="$(ls -t "${MANAGED_DIR}"/*.json 2>/dev/null | head -n1)" || return 1
-  port="$(jq -r '.port // empty' "$file" 2>/dev/null)" || return 1
-  [ -n "$port" ] || return 1
-  printf '%s\n' "http://127.0.0.1:${port}"
+  local file port pid fallback=""
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    port="$(jq -r '.port // empty' "$file" 2>/dev/null)" || continue
+    [ -n "$port" ] || continue
+    pid="$(jq -r '.pid // empty' "$file" 2>/dev/null)"
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      printf '%s\n' "http://127.0.0.1:${port}"
+      return 0
+    fi
+    [ -n "$fallback" ] || fallback="http://127.0.0.1:${port}"
+  done < <(registry_entries)
+  [ -n "$fallback" ] || return 1
+  printf '%s\n' "$fallback"
 }
 
 # wait_for_provider <timeout_seconds> - poll until provider endpoint answers (V2 /api/provider, V1 /provider); saves
@@ -76,14 +102,16 @@ reconcile() {
   rm -rf "${HOME}/.cache/openchamber/agent-model-reconcile.lock"
 
   wait_for_lifecycle "$PROVIDER_WAIT_SECONDS" || {
-    log "managed OpenCode lifecycle not ready after ${PROVIDER_WAIT_SECONDS}s; skipping startup reconciliation"
+    log "managed OpenCode lifecycle not ready after ${PROVIDER_WAIT_SECONDS}s (no registry entry with a port under ${MANAGED_DIR}); skipping startup reconciliation"
     return 0
   }
 
-  wait_for_provider "$PROVIDER_WAIT_SECONDS" >/dev/null || {
+  local endpoint
+  endpoint="$(wait_for_provider "$PROVIDER_WAIT_SECONDS")" || {
     log "/provider unavailable after ${PROVIDER_WAIT_SECONDS}s; skipping startup reconciliation"
     return 0
   }
+  log "managed OpenCode endpoint ${endpoint} ready for reconciliation"
 
   if command -v bun >/dev/null 2>&1 \
     && [ -f /opt/admin/lib/agent-model-reconcile-cli.ts ]; then
