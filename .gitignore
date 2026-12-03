@@ -3,6 +3,7 @@ provider-keys.json
 .omo/
 .opencode/package-lock.json
 .codegraph/
+.lean-ctx/
 .playwright-mcp/
 .sisyphus/
 .tmp/
