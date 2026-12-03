@@ -49,6 +49,16 @@ it draws lanes, ref badges and diffs. A non-repo project dir correctly shows
 the extension's not-a-repo state (proves panel → host → service → git
 round-trips through OpenChamber's guest proxy).
 
+### Which "Git Graph" listing to pick
+
+The directory shows two cards with the same name — pick the read-only one
+by MltStephane (this entry). The other card (mattv8) is the extracted graph
+of upstream PR #3008, which was closed unmerged; it carries commit-menu
+write operations (checkout/cherry-pick/revert/rebase/reset) and installs
+from a moving branch URL that cannot be pinned. It was not verified on
+2.8.2, and its write operations do not fit agent-driven repos. Write
+operations remain available via terminal and the built-in Git panel.
+
 ## Why It Works
 
 - The extension talks to git only through OpenChamber's guest service host
