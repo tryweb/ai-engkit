@@ -1,6 +1,17 @@
 ## [Unreleased]
 
 
+## [2.0.31] - 2026-12-03
+
+### Added
+- Bump OpenCode CLI 2.4.3→2.4.4, lean-ctx 3.12.10→3.12.11, openspec 2.2.0→2.3.0
+
+### Changed
+- Ignore .lean-ctx/ in root and new-project template
+- Upgrade OpenCode CLI from 2.4.3 to 2.4.4.
+- Upgrade lean-ctx from 3.12.10 to 3.12.11.
+- Upgrade openspec from 2.2.0 to 2.3.0.
+
 ## [2.0.30] - 2026-12-02
 
 ### Added
@@ -2649,7 +2660,7 @@
 
 ## Format
 
-[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.30...HEAD
+[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.31...HEAD
 [0.3.0]: https://github.com/tryweb/ai-engkit/releases/tag/v0.3.0
 [0.3.3]: https://github.com/tryweb/ai-engkit/compare/v0.3.0...v0.3.3
 [0.5.0]: https://github.com/tryweb/ai-engkit/compare/v0.3.3...v0.5.0
@@ -2859,3 +2870,4 @@
 [2.0.28]: https://github.com/tryweb/ai-engkit/compare/v2.0.27...v2.0.28
 [2.0.29]: https://github.com/tryweb/ai-engkit/compare/v2.0.28...v2.0.29
 [2.0.30]: https://github.com/tryweb/ai-engkit/compare/v2.0.29...v2.0.30
+[2.0.31]: https://github.com/tryweb/ai-engkit/compare/v2.0.30...v2.0.31
