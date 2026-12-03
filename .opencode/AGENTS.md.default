@@ -10,6 +10,33 @@
 - lean-ctx remains available for memory and knowledge tools such as `ctx_knowledge` and `ctx_session`, and for non-authoritative exploration with `ctx_read` or `ctx_shell`.
 - Raw hatches such as `LEAN_CTX_RAW=1` and `LEAN_CTX_DISABLED=1` are not guaranteed under daemon or configuration drift and do not establish correctness.
 - Keep MCP registration, permission inheritance, path jail, and memory/knowledge persistence unchanged; do not infer authoritative success from lean-ctx output alone.
+
+### Using LeanCTX tools (explicit calls only)
+
+Automatic routing stays disabled (see above): native `read`/`search`/`shell`
+calls are never redirected. Call the `lean-ctx_*` MCP tools explicitly when
+the job fits — they are allowed globally for every V2 agent (read-only and
+session-memory tools; shell-capable tools stay per-agent):
+
+- `lean-ctx_ctx_search` — codebase search (regex, semantic, symbol). Use it
+  next to CodeGraph, not instead of it: CodeGraph stays the first authority
+  for symbols, edges, and flow tracing.
+- `lean-ctx_ctx_read` / `lean-ctx_ctx_glob` / `lean-ctx_ctx_tree` — focused
+  reads, file discovery, directory trees. Whole-file reads pass through
+  unchanged (`ctx_read` is exempt from triage).
+- `lean-ctx_ctx_session` — session memory (save at session end, load at start).
+- `lean-ctx_ctx_shell` — shell with secret redaction and per-command safety
+  compression. Only on agents whose frontmatter grants it (explore,
+  sisyphus-class); research-only agents keep `shell: deny`, and no global
+  rule overrides that. Poll background jobs, do not wait for notifications
+  (see `lean-ctx background shell completion` below).
+
+LeanCTX output is compressed for economy, not verified for correctness: secret
+values are masked before you see them, mid-size outputs are head/tail sampled
+with a token footer, and very large outputs pass through untouched. For
+correctness claims (diagnostics, tests, git, writes) always use the native
+tools in `Tool Authority`; treat a LeanCTX cache summary as a pointer and
+re-read the source before quoting it.
 <!-- /ai-engkit-authority -->
 
 ## ai-engkit DooD Network Awareness

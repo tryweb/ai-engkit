@@ -248,12 +248,20 @@ fi
 # librarian-only grant leaves every other agent unable to look up docs).
 # .opencode/agents/librarian.md still names context7 first in its lookup flow;
 # its rules are appended last and win where they differ.
+# Same treatment for lean-ctx's read-only/exploration tools: without an
+# explicit allow they are not exposed in the session tool catalog, so V2
+# agents (no OMO runtime to steer them) could never call `ctx_search`,
+# `ctx_read`, etc. at all. Granted set is read-only plus session memory only
+# (`ctx_shell`/`shell`/`ctx_patch`/`ctx_call` are intentionally NOT granted
+# here: shell-capable tools stay per-agent, so `shell: deny` agents such as
+# librarian keep their research-only posture; explore/sisyphus-class agents
+# carry their own shell grants).
 # Kept as a literal so the V2_MANAGED_CONFIG merge slice stays self-contained.
 # default_agent: Sisyphus is the V2 default primary agent (mode: primary in
 # .opencode/agents/sisyphus.md).
 # Merge order below (extra, then managed) lets a user hand-edited
 # default_agent survive restarts: managed wins over this default.
-V2_EXTRA='{"default_agent":"sisyphus","mcp":{"servers":{"context7":{"type":"remote","url":"https://mcp.context7.com/mcp","oauth":false}}},"permissions":[{"action":"context7_*","resource":"*","effect":"allow"}]}'
+V2_EXTRA='{"default_agent":"sisyphus","mcp":{"servers":{"context7":{"type":"remote","url":"https://mcp.context7.com/mcp","oauth":false}}},"permissions":[{"action":"context7_*","resource":"*","effect":"allow"},{"action":"lean-ctx_ctx_read","resource":"*","effect":"allow"},{"action":"lean-ctx_ctx_search","resource":"*","effect":"allow"},{"action":"lean-ctx_ctx_glob","resource":"*","effect":"allow"},{"action":"lean-ctx_ctx_tree","resource":"*","effect":"allow"},{"action":"lean-ctx_ctx_callgraph","resource":"*","effect":"allow"},{"action":"lean-ctx_ctx_compose","resource":"*","effect":"allow"},{"action":"lean-ctx_ctx_expand","resource":"*","effect":"allow"},{"action":"lean-ctx_ctx_session","resource":"*","effect":"allow"}]}'
 
 # V2 runtime: always emit a plugin-free opencode.json (no OMO runtime).
 PLUGINS=""

@@ -228,6 +228,21 @@ cell2() {
   docker exec ai-engkit-v2dev jq -e '.permissions | any(.action == "context7_*" and .effect == "allow")' /home/devuser/.config/opencode/opencode.json >/dev/null
   echo "PASS: v2 allows context7_* globally (no rule hides the tools)"
 
+  # 2c. lean-ctx read-only tools are allowed for every agent (v2 has no OMO
+  # runtime to steer sessions, so without an explicit allow the ctx_* tools
+  # are not exposed in the session catalog). Shell-capable tools stay
+  # per-agent (explore/sisyphus-class); assert they are NOT globally allowed
+  # so research-only agents keep their posture.
+  for tool in ctx_read ctx_search ctx_glob ctx_tree ctx_callgraph ctx_compose ctx_expand ctx_session; do
+    docker exec ai-engkit-v2dev jq -e --arg t "lean-ctx_${tool}" '.permissions | any(.action == $t and .effect == "allow")' /home/devuser/.config/opencode/opencode.json >/dev/null
+  done
+  echo "PASS: v2 allows lean-ctx read-only tools globally (8 rules)"
+  docker exec ai-engkit-v2dev jq -e '.permissions | any(.action == "lean-ctx_ctx_shell" or .action == "lean-ctx_shell" or .action == "lean-ctx_ctx_patch" or .action == "lean-ctx_ctx_call")' /home/devuser/.config/opencode/opencode.json >/dev/null && {
+    echo "FAIL: shell-capable lean-ctx tools must not be globally allowed" >&2
+    return 1
+  } || true
+  echo "PASS: v2 keeps lean-ctx shell-capable tools per-agent (no global grant)"
+
   # 3. Baked skills intact — karpathy-guidelines files ARE present in v2;
   # the v2 skill thread is scope/UI, not missing files.
   docker exec ai-engkit-v2dev test -f /home/devuser/.config/opencode/skills/karpathy-guidelines/SKILL.md

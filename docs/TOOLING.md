@@ -18,7 +18,7 @@ AI-EngKit preconfigures these MCP servers for OpenCode:
 | Tool | Purpose | Notes |
 |------|---------|-------|
 | **CodeGraph** | Code graph, symbol relationships, dependency analysis | Installed as `@colbymchenry/codegraph` |
-| **lean-ctx** | Context-aware read/search/shell workflows | Includes persistent state and knowledge volumes |
+| **lean-ctx** | Context-aware read/search/shell workflows | Includes persistent state and knowledge volumes; V2 entrypoint adds top-level `permissions` rules allowing the read-only tools (`lean-ctx_ctx_read/search/glob/tree/callgraph/compose/expand/session`) for every agent — shell-capable tools (`ctx_shell`, `ctx_patch`) stay per-agent. Agents call them explicitly; no auto-routing (fleet `disable-routing` unchanged) |
 | **Playwright** | Browser automation and UI testing | Playwright-bundled Chromium; `pw-mcp` wrapper resolves the executable path and launches `@playwright/mcp` with `--executable-path --no-sandbox --headless` |
 | **context7** | Third-party library / framework documentation lookup | Registered directly by the V2 entrypoint (`mcp.servers.context7`, remote, OAuth off), with a top-level `permissions` rule allowing `context7_*` for every agent |
 

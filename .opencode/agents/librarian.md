@@ -44,6 +44,14 @@ third-party library:
   authoritative answer for the version the project actually depends on,
   ahead of context7's "latest" docs
 
+## Project Memory (V2 line)
+
+The V2 entrypoint allows lean-ctx's read-only and session-memory tools for
+every agent. Use `lean-ctx_ctx_session` to load prior research context at
+session start and save it at session end; use `lean-ctx_ctx_read` for focused
+reads of the pinned local sources above. Shell-capable lean-ctx tools are
+intentionally not granted to this agent (`shell: deny` stands).
+
 ## Tool Restrictions
 The `permissions` array in this file's frontmatter is authoritative.
 - `read`: allow (base policy)
