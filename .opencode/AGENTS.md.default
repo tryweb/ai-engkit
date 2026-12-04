@@ -20,22 +20,30 @@ the native equivalents.
 
 V2 tool reality (read before calling):
 
-- There are NO direct `lean-ctx_*`, `lean-ctx__ctx_*` or `mcp__lean-ctx__*` tools
-  in your tool list, and no ToolSearch `select:` mechanism. Never call those names.
-- `ctx_*` tools are reachable only inside Code Mode `execute`, as
-  `tools["lean-ctx"].ctx_<name>({ ... })`. Unsure of a signature? Discover it
-  first inside `execute`: `await search({ query: "ctx_shell" })`.
-- The lean-ctx skill's `select:mcp__lean-ctx__…` and bare `ctx_*(…)` examples are
-  V1 / Claude-Code shaped; on V2 translate them to the `execute` form above.
+- lean-ctx MCP tools appear in your tool list as `lean-ctx.<name>` — call them
+  directly with the inputs shown there. Unsure of a signature? Use the `search`
+  tool with the lean-ctx namespace first.
+- If your tool list has no `lean-ctx.*` tools (proxied or Code-Mode-only
+  environments), call them inside Code Mode `execute` as
+  `tools["lean-ctx"].<name>({ ... })`; discover signatures first with
+  `await search({ query: "ctx_shell" })`.
+- The lean-ctx skill's `select:mcp__lean-ctx__…` prefixes and bare `ctx_*(…)`
+  examples are V1 / Claude-Code shaped. Never invent tool names: no
+  `lean-ctx__<name>`, no `mcp__lean-ctx__<name>`, no `select:` mechanism.
 
-| Instead of | Use (inside `execute`) |
+| Instead of | Use |
 |---|---|
-| Read/cat/head/tail | `tools["lean-ctx"].ctx_read({ path, mode })` |
-| Grep/rg/find | `tools["lean-ctx"].ctx_search({ pattern, path })` |
-| Shell/bash | `tools["lean-ctx"].ctx_shell({ command })` |
-| Glob/find | `tools["lean-ctx"].ctx_glob({ pattern })` |
-| ls/find | `tools["lean-ctx"].ctx_tree({ path, depth })` |
-| session memory | `tools["lean-ctx"].ctx_session({ action })` |
+| Read/cat/head/tail | `lean-ctx.ctx_read` ({ path, mode }) |
+| Grep/rg/find | `lean-ctx.ctx_search` ({ pattern, path }) |
+| Shell/bash | `lean-ctx.ctx_shell` ({ command }) |
+| Glob/find | `lean-ctx.ctx_glob` ({ pattern }) |
+| ls/find | `lean-ctx.ctx_tree` ({ path, depth }) |
+| session memory | `lean-ctx.ctx_session` ({ action }) |
+
+A `lean-ctx.*` name missing from your tool list (small profiles advertise only a
+core subset) is still reachable through the `lean-ctx.ctx_call` gateway
+({ name: "...", arguments: {...} }) — full-access agents only; use
+`ctx_discover_tools` to list exact names instead of guessing arguments.
 
 Do not use native Read/Grep/Shell when a `ctx_*` equivalent is available.
 Native tools are reserved for authoritative work — correctness claims
@@ -49,9 +57,10 @@ CodeGraph stays the first authority for symbols, edges, and flow tracing: use
   do not wait for notifications (see `lean-ctx background shell completion`
   below).
 - Tools outside the advertised profile are reachable through the universal invoker
-  `tools["lean-ctx"].ctx_call({ name, arguments })` only on full-access agents
-  (`"*": allow`, sisyphus-class): `ctx_call` and `ctx_knowledge` are not granted
-  globally, so do not assume them on explore or research-only agents.
+  `lean-ctx.ctx_call` ({ name, arguments }) — or `tools["lean-ctx"].ctx_call` inside
+  `execute` — only on full-access agents (`"*": allow`, sisyphus-class): `ctx_call`
+  and `ctx_knowledge` are not granted globally, so do not assume them on explore
+  or research-only agents.
 - Whole-file `ctx_read` passes through unchanged (`ctx_read` is exempt from
   triage).
 

@@ -55,9 +55,12 @@ placed in the repo-owned authority block produced only partial adoption.
   missing keys before the first `[table]` header; verified by a focused harness that extracts
   the real functions (`assertions: top-level placement, table preserved, idempotent,
   no duplicates`).
-- Follow-ups identified but not implemented: expose `ctx_*` as direct tools on V2 (Code Mode
-  indirection is the main friction); replace the V1-shaped lean-ctx `SKILL.md` (teaches
-  `select:mcp__lean-ctx__…`, bare `ctx_*(…)`, and "Fewer round trips beat smaller outputs").
+- Follow-ups evaluated and declined in dev (see Side Effects): exposing more tools via
+  `tool_profile` (no lift, permission friction), forking the upstream SKILL.md (no lift,
+  file owned by `init --agent opencode`). Remaining structural gap, not yet addressed:
+  making `ctx_*` cover the full loop on V2 the way `ctx_edit`/`ctx_knowledge` do on v1 —
+  once steered, v1 agents stay in ctx_* land; V2 agents constantly switch back to native
+  for edits, and the switching cost keeps whole sessions native.
 
 ## Why It Works
 
@@ -74,14 +77,26 @@ placed in the repo-owned authority block produced only partial adoption.
 
 ## Side Effects / Tradeoffs
 
-- Adoption stays partial: rules-block-only steering = 0/11 across all variants; F alone
-  (shadow rules block + authority V2 section) = 1/5 manual + 1/5 rebuilt; after (b)
-  converged the rules block to the v1 mapping variant, F = 2/5 (one `ctx_search`, one
-  `ctx_shell`). Correctness-flavoured prompts stay 0 by design (native tools stay
-  authoritative). v1 parity is not reached — the remaining gap is structural (V2 Code Mode
-  indirection; see Related entry below — not yet written).
-- The section grew from 21 to ~45 lines in every V2 agent's system prompt (fixed per-turn
+- Adoption stays partial and no wording dominates: rules-block-only steering = 0/11
+  across all variants (A/B/C/D); authority-section steering across eight batches
+  (E–F–corrected–converged–skill–profile) totals 8/31 on exploration prompts, with no
+  batch outside noise of the others (best single batch 2/2 at n=2, since not reproduced).
+  Correctness-flavoured prompts stay 0 by design (native tools stay authoritative).
+  v1 parity is not reached — the remaining gap is structural (see below).
+- The section grew from 21 to ~50 lines in every V2 agent's system prompt (fixed per-turn
   injection cost).
+- `tool_profile` deliberately unchanged: standard (15 tools) showed no lift (1/3, same
+  rate) and would advertise `ctx_patch` / `ctx_knowledge` that no agent is granted —
+  deny friction for explore/librarian with no benefit. Dev was reverted to lean.
+- Upstream `lean-ctx` SKILL.md deliberately unforked: a V2-name rewrite showed no lift
+  (1/3, skill never loaded in any of the three runs), no wrong-name tool attempt was ever
+  observed in 30+ runs, and `init --agent opencode` owns that file (verified idempotent —
+  it rewrites nothing when in sync, but a future lean-ctx refresh could silently diverge
+  a fork). Naming accuracy for V2 lives in the repo-owned AGENTS.md section instead.
+- Minimal-profile (prod parity) probe: `lean-ctx.ctx_session` is not advertised, and the
+  agent reached it through 10 fumbling `lean-ctx.ctx_call` attempts before succeeding
+  ("Finding added"). The committed table now carries the gateway fallback line; efficiency
+  on small profiles stays poor but functional for full-access agents.
 - No routing state change: `disable-routing` stands, native tools are never denied, and
   `test/test-v2.sh` cell2's "shell-capable lean-ctx tools must not be globally allowed"
   assertion is untouched.
@@ -110,7 +125,14 @@ placed in the repo-owned authority block produced only partial adoption.
     at n=2 this is not separable from run-to-run variance.
 - `lean-ctx debug-log list` for the successful runs, e.g.
   `mcp ctx_search(action="regex", max_results=1000, path="/home/devuser/workspace/ai-engkit", pattern="TODO") -> 4 matches in 4 files (scanned 858)`.
-- v2dev `stats.json` `total_commands` 25 → 34 across the session (all from these experiments).
+- All successful `ctx_*` invocations in headless v2dev sessions are DIRECT MCP calls
+  (`tool: "lean-ctx.ctx_search"` with plain args, confirmed in session JSON) — never
+  through Code Mode `execute`. An earlier draft of the steering text wrongly claimed no
+  direct tools exist; corrected after this finding. In proxied sessions (e.g. OpenChamber
+  agent-tool), only the `execute` form exists — the committed text teaches direct-first
+  with `execute` fallback.
+- v2dev `stats.json` `total_commands` 25 → 51 across the session (9 exploration batches +
+  reachability + session-memory probes, all from these experiments).
 - v1 comparison: `lean-ctx status` → `shadow_mode: disabled (explicitly disabled via config;
   native tools are never denied)`, `usage: 109246 calls`; `/etc/lean-ctx/config.default.toml`
   contains `shadow_mode = false`; `lean-ctx tools` → `Tool Profile: power / Tools exposed: 51`;
