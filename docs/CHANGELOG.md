@@ -1,6 +1,19 @@
 ## [Unreleased]
 
 
+## [2.0.32] - 2026-12-04
+
+### Added
+- Let agents call lean-ctx tools explicitly (no auto-routing)
+
+### Fixed
+- Simplify credential actives to Set, add active-key regression test
+- Resolve active Go key from credential.list instead of list order
+
+### Documentation
+- Disambiguate the two Git Graph listings (pick read-only MltStephane build)
+- Capture DevOps Git Graph extension install path on OpenChamber 2.8.x
+
 ## [2.0.31] - 2026-12-03
 
 ### Added
@@ -2660,7 +2673,7 @@
 
 ## Format
 
-[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.31...HEAD
+[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.32...HEAD
 [0.3.0]: https://github.com/tryweb/ai-engkit/releases/tag/v0.3.0
 [0.3.3]: https://github.com/tryweb/ai-engkit/compare/v0.3.0...v0.3.3
 [0.5.0]: https://github.com/tryweb/ai-engkit/compare/v0.3.3...v0.5.0
@@ -2871,3 +2884,4 @@
 [2.0.29]: https://github.com/tryweb/ai-engkit/compare/v2.0.28...v2.0.29
 [2.0.30]: https://github.com/tryweb/ai-engkit/compare/v2.0.29...v2.0.30
 [2.0.31]: https://github.com/tryweb/ai-engkit/compare/v2.0.30...v2.0.31
+[2.0.32]: https://github.com/tryweb/ai-engkit/compare/v2.0.31...v2.0.32
