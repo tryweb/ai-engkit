@@ -39,9 +39,12 @@ Explicit calls, least privilege, no routing change:
   `lean-ctx_ctx_shell` + `lean-ctx_shell` allow) with a LeanCTX lookup-flow
   section. Full-access agents (`sisyphus`, `atlas`, `hephaestus`,
   `sisyphus-junior` with `"*": allow`) need no change.
-- `.opencode/AGENTS.md.default`: new `Using LeanCTX tools (explicit calls
-  only)` subsection — when to use which tool, routing stays disabled,
-  triage off, redaction on, cache summaries are pointers.
+- `.opencode/AGENTS.md.default`: `Using LeanCTX tools (default to ctx_* for
+  exploration)` subsection — V2 tool reality (no direct `lean-ctx_*` tools; `ctx_*`
+  only via Code Mode `execute`), per-tool call table, routing stays disabled,
+  triage off, redaction on, cache summaries are pointers. Supersedes the earlier
+  `explicit calls only` wording; see `v2-leanctx-prompt-steering-limits.md` for the
+  dev A/B evidence.
 - `.opencode/agents/librarian.md`: project-memory pointer (`ctx_session`,
   `ctx_read`); shell tools explicitly out of scope.
 - `test/test-v2.sh` cell2: asserts the 8 global allows and asserts NO global

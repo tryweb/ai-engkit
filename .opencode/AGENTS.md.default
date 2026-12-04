@@ -11,25 +11,49 @@
 - Raw hatches such as `LEAN_CTX_RAW=1` and `LEAN_CTX_DISABLED=1` are not guaranteed under daemon or configuration drift and do not establish correctness.
 - Keep MCP registration, permission inheritance, path jail, and memory/knowledge persistence unchanged; do not infer authoritative success from lean-ctx output alone.
 
-### Using LeanCTX tools (explicit calls only)
+### Using LeanCTX tools (default to ctx_* for exploration)
 
 Automatic routing stays disabled (see above): native `read`/`search`/`shell`
-calls are never redirected. Call the `lean-ctx_*` MCP tools explicitly when
-the job fits — they are allowed globally for every V2 agent (read-only and
-session-memory tools; shell-capable tools stay per-agent):
+calls are never redirected and no hook denies them. Steering is prompt-level
+only — for non-authoritative exploration use lean-ctx's `ctx_*` tools instead of
+the native equivalents.
 
-- `lean-ctx_ctx_search` — codebase search (regex, semantic, symbol). Use it
-  next to CodeGraph, not instead of it: CodeGraph stays the first authority
-  for symbols, edges, and flow tracing.
-- `lean-ctx_ctx_read` / `lean-ctx_ctx_glob` / `lean-ctx_ctx_tree` — focused
-  reads, file discovery, directory trees. Whole-file reads pass through
-  unchanged (`ctx_read` is exempt from triage).
-- `lean-ctx_ctx_session` — session memory (save at session end, load at start).
-- `lean-ctx_ctx_shell` — shell with secret redaction and per-command safety
-  compression. Only on agents whose frontmatter grants it (explore,
-  sisyphus-class); research-only agents keep `shell: deny`, and no global
-  rule overrides that. Poll background jobs, do not wait for notifications
-  (see `lean-ctx background shell completion` below).
+V2 tool reality (read before calling):
+
+- There are NO direct `lean-ctx_*`, `lean-ctx__ctx_*` or `mcp__lean-ctx__*` tools
+  in your tool list, and no ToolSearch `select:` mechanism. Never call those names.
+- `ctx_*` tools are reachable only inside Code Mode `execute`, as
+  `tools["lean-ctx"].ctx_<name>({ ... })`. Unsure of a signature? Discover it
+  first inside `execute`: `await search({ query: "ctx_shell" })`.
+- The lean-ctx skill's `select:mcp__lean-ctx__…` and bare `ctx_*(…)` examples are
+  V1 / Claude-Code shaped; on V2 translate them to the `execute` form above.
+
+| Instead of | Use (inside `execute`) |
+|---|---|
+| Read/cat/head/tail | `tools["lean-ctx"].ctx_read({ path, mode })` |
+| Grep/rg/find | `tools["lean-ctx"].ctx_search({ pattern, path })` |
+| Shell/bash | `tools["lean-ctx"].ctx_shell({ command })` |
+| Glob/find | `tools["lean-ctx"].ctx_glob({ pattern })` |
+| ls/find | `tools["lean-ctx"].ctx_tree({ path, depth })` |
+| session memory | `tools["lean-ctx"].ctx_session({ action })` |
+
+Do not use native Read/Grep/Shell when a `ctx_*` equivalent is available.
+Native tools are reserved for authoritative work — correctness claims
+(diagnostics, tests, git, writes) and paths outside the project root — and
+CodeGraph stays the first authority for symbols, edges, and flow tracing: use
+`ctx_search` next to it, not instead of it.
+
+- Read-only and session-memory tools are allowed globally for every V2 agent;
+  `ctx_shell` stays per-agent (explore, sisyphus-class). Research-only agents
+  keep `shell: deny`, and no global rule overrides that. Poll background jobs,
+  do not wait for notifications (see `lean-ctx background shell completion`
+  below).
+- Tools outside the advertised profile are reachable through the universal invoker
+  `tools["lean-ctx"].ctx_call({ name, arguments })` only on full-access agents
+  (`"*": allow`, sisyphus-class): `ctx_call` and `ctx_knowledge` are not granted
+  globally, so do not assume them on explore or research-only agents.
+- Whole-file `ctx_read` passes through unchanged (`ctx_read` is exempt from
+  triage).
 
 LeanCTX output is compressed for economy, not verified for correctness: secret
 values are masked before you see them, mid-size outputs are head/tail sampled

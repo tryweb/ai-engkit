@@ -133,6 +133,14 @@ ensure_leanctx_config() {
   fi
 
   if [[ -f "$LEANCTX_BASELINE_CONFIG" ]]; then
+    # Backfilled keys must land in the top-level region: a key appended after a
+    # `[table]` header is parsed as table-scoped and stays inert (observed with
+    # `shadow_mode`, which landed inside `[decision_loop]`). Presence is judged
+    # in the top-level region only, and missing keys are inserted before the
+    # first table header.
+    local first_table_line=""
+    first_table_line="$(grep -nE '^[[:space:]]*\[' "$LEANCTX_RUNTIME_CONFIG" | head -1 | cut -d: -f1 || true)"
+    local missing_lines=()
     while IFS= read -r line || [[ -n "$line" ]]; do
       if [[ "$line" =~ ^([a-zA-Z_][a-zA-Z0-9_.]*)[[:space:]]*= ]]; then
         local key="${BASH_REMATCH[1]}"
@@ -140,12 +148,35 @@ ensure_leanctx_config() {
         if [ "$compression_is_off" -eq 1 ] && [ "$key" = "compression_level" ]; then
           continue
         fi
-        if ! grep -qE "^[[:space:]]*${key_pattern}[[:space:]]*=" "$LEANCTX_RUNTIME_CONFIG"; then
-          printf '\n%s\n' "$line" >> "$LEANCTX_RUNTIME_CONFIG"
-          printf 'lean-ctx: migrated missing key %s\n' "$key"
+        if [ -n "$first_table_line" ]; then
+          if head -n "$((first_table_line - 1))" "$LEANCTX_RUNTIME_CONFIG" \
+            | grep -qE "^[[:space:]]*${key_pattern}[[:space:]]*="; then
+            continue
+          fi
+        elif grep -qE "^[[:space:]]*${key_pattern}[[:space:]]*=" "$LEANCTX_RUNTIME_CONFIG"; then
+          continue
         fi
+        missing_lines+=("$line")
+        printf 'lean-ctx: migrated missing key %s\n' "$key"
       fi
     done < "$LEANCTX_BASELINE_CONFIG"
+
+    if [ "${#missing_lines[@]}" -gt 0 ]; then
+      local config_mode tmp_config
+      config_mode="$(stat -c '%a' "$LEANCTX_RUNTIME_CONFIG" 2>/dev/null || echo 600)"
+      tmp_config="$(mktemp "${LEANCTX_RUNTIME_CONFIG}.backfill.XXXXXX")"
+      if [ -n "$first_table_line" ]; then
+        head -n "$((first_table_line - 1))" "$LEANCTX_RUNTIME_CONFIG" > "$tmp_config"
+        printf '%s\n' "${missing_lines[@]}" >> "$tmp_config"
+        printf '\n' >> "$tmp_config"
+        tail -n "+${first_table_line}" "$LEANCTX_RUNTIME_CONFIG" >> "$tmp_config"
+      else
+        cat "$LEANCTX_RUNTIME_CONFIG" > "$tmp_config"
+        printf '\n%s\n' "${missing_lines[@]}" >> "$tmp_config"
+      fi
+      chmod "$config_mode" "$tmp_config" 2>/dev/null || true
+      mv "$tmp_config" "$LEANCTX_RUNTIME_CONFIG"
+    fi
   fi
 }
 
