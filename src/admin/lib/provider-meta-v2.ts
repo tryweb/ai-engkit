@@ -1,7 +1,7 @@
 import { readEnvFile } from "./env";
 import { PROVIDER_ENV_KEY, parseProviders, type ProvidersMap } from "./providers";
 import type { ProviderMeta } from "./provider-meta";
-import { listIntegrations, listV2ProvidersRaw } from "./opencode-v2";
+import { listIntegrations, listV2ProvidersRaw, listCredentialActives } from "./opencode-v2";
 
 /**
  * OAuth methods that require a localhost-callback browser flow. The authorize
@@ -33,6 +33,17 @@ export async function collectProvidersMetaV2(): Promise<{
   providers: ProviderMeta[];
 }> {
   const integrations = await listIntegrations();
+  // True active flags from `credential.list` (server-side truth). The old
+  // code used keyCreds[0] as active, which misreported whenever OpenChamber
+  // or another client activated a different key (verified live: Admin showed
+  // 5. market@… while inference used 6. jonathan.iii.tw@…). Fall back to
+  // list order only when the lookup fails or reports no active key.
+  let actives: Map<string, { integrationID: string; active: boolean }> = new Map();
+  try {
+    actives = await listCredentialActives();
+  } catch {
+    actives = new Map();
+  }
   // V2 custom providers are stored in plural `providers` in opencode.json, not OPENCODE_PROVIDER.
   // Fetch via provider.list for runtime truth, plus fallback to env for legacy.
   let v2ProvidersMap: Record<string, unknown> = {};
@@ -67,7 +78,8 @@ export async function collectProvidersMetaV2(): Promise<{
     ) as Array<{ type: "credential"; id: string; label: string; method: "key" | "oauth" }>;
     const keyCreds = credConnections.filter((c) => c.method === "key");
     const oauthCreds = credConnections.filter((c) => c.method === "oauth");
-    const activeKeyId = keyCreds[0]?.id ?? null;
+    const trulyActive = keyCreds.find((c) => actives.get(c.id)?.active === true);
+    const activeKeyId = trulyActive?.id ?? keyCreds[0]?.id ?? null;
     const customEnv = customProvidersEnv[integration.id] as ProvidersMap[string] | undefined;
     const customV2 = v2ProvidersMap[integration.id] as Record<string, unknown> | undefined;
     const baseURL =

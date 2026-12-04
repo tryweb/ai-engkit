@@ -181,6 +181,31 @@ describe("opencode-v2 adapter", () => {
     await expect(isOpenCodeV2()).rejects.toThrow();
   });
 
+  test("listCredentialActives returns id/active without secret values", async () => {
+    const execMock = mock(async (cmd: string): Promise<ExecResult> => {
+      expect(cmd).toContain("credential.list");
+      return {
+        stdout: JSON.stringify({ data: [
+          { id: "cred_aaa", integrationID: "opencode-go", label: "5.", active: false, value: { type: "key", key: "oc_sk_SECRET5" } },
+          { id: "cred_bbb", integrationID: "opencode-go", label: "6.", active: true, value: { type: "key", key: "oc_sk_SECRET6" } },
+        ] }),
+        stderr: "",
+        exitCode: 0,
+      };
+    });
+    __setExecForTest(execMock);
+    const { listCredentialActives } = await import("./opencode-v2");
+    const actives = await listCredentialActives();
+    expect(actives.get("cred_bbb")).toEqual({ integrationID: "opencode-go", active: true });
+    expect(actives.get("cred_aaa")?.active).toBe(false);
+  });
+
+  test("listCredentialActives throws on failure", async () => {
+    __setExecForTest(async (): Promise<ExecResult> => ({ stdout: "", stderr: "boom", exitCode: 1 }));
+    const { listCredentialActives } = await import("./opencode-v2");
+    await expect(listCredentialActives()).rejects.toThrow();
+  });
+
   test("custom editor entries retain models and settings without exposing API keys", async () => {
     __setExecForTest(async () => ({
       stdout: JSON.stringify({ custom: { package: "@opencode/ai/providers/openai-compatible", models: { coder: { name: "Coder" } }, settings: { baseURL: "https://example.com/v1", apiKey: "private-fixture", timeout: 12000 } } }),

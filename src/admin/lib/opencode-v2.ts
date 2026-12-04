@@ -364,6 +364,26 @@ export async function listV2ModelsRaw(): Promise<unknown> {
   return parseJsonGuarded(result.stdout);
 }
 
+/**
+ * Active flags per credential from `credential.list`.
+ * The response carries secret `value` payloads — this function strips them
+ * and returns only id/integrationID/active. Never log or persist the raw
+ * response. Failures throw; callers fall back to list-order heuristics.
+ */
+export async function listCredentialActives(): Promise<Map<string, { integrationID: string; active: boolean }>> {
+  const result = await runApi("credential.list", []);
+  if (result.exitCode !== 0) throw new Error(result.stderr || "credential.list failed");
+  const parsed = parseJsonGuarded(result.stdout);
+  const out = new Map<string, { integrationID: string; active: boolean }>();
+  if (!isRecord(parsed) || !Array.isArray(parsed.data)) throw new Error("Invalid credential list");
+  for (const item of parsed.data) {
+    if (!isRecord(item) || typeof item.id !== "string" || typeof item.integrationID !== "string") continue;
+    if (!item.id.startsWith("cred_")) continue;
+    out.set(item.id, { integrationID: item.integrationID, active: item.active === true });
+  }
+  return out;
+}
+
 export async function readV2ProviderEntries(): Promise<Record<string, unknown>> {
   const result = await _exec(`jq -c '.providers // {}' ${shellQuote(V2_CONFIG_PATH)}`, 5_000);
   if (result.exitCode !== 0) throw new Error("Could not read V2 provider configuration");
