@@ -365,21 +365,21 @@ export async function listV2ModelsRaw(): Promise<unknown> {
 }
 
 /**
- * Active flags per credential from `credential.list`.
- * The response carries secret `value` payloads — this function strips them
- * and returns only id/integrationID/active. Never log or persist the raw
- * response. Failures throw; callers fall back to list-order heuristics.
+ * IDs of credentials flagged active by `credential.list` (server-side truth).
+ * The response carries secret `value` payloads — this function drops them
+ * and returns only the active IDs. Never log or persist the raw response.
+ * Failures throw; callers fall back to list-order heuristics.
  */
-export async function listCredentialActives(): Promise<Map<string, { integrationID: string; active: boolean }>> {
+export async function listCredentialActives(): Promise<Set<string>> {
   const result = await runApi("credential.list", []);
   if (result.exitCode !== 0) throw new Error(result.stderr || "credential.list failed");
   const parsed = parseJsonGuarded(result.stdout);
-  const out = new Map<string, { integrationID: string; active: boolean }>();
+  const out = new Set<string>();
   if (!isRecord(parsed) || !Array.isArray(parsed.data)) throw new Error("Invalid credential list");
   for (const item of parsed.data) {
-    if (!isRecord(item) || typeof item.id !== "string" || typeof item.integrationID !== "string") continue;
+    if (!isRecord(item) || typeof item.id !== "string") continue;
     if (!item.id.startsWith("cred_")) continue;
-    out.set(item.id, { integrationID: item.integrationID, active: item.active === true });
+    if (item.active === true) out.add(item.id);
   }
   return out;
 }

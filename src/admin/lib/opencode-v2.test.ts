@@ -181,7 +181,7 @@ describe("opencode-v2 adapter", () => {
     await expect(isOpenCodeV2()).rejects.toThrow();
   });
 
-  test("listCredentialActives returns id/active without secret values", async () => {
+  test("listCredentialActives returns only active ids, no secret values", async () => {
     const execMock = mock(async (cmd: string): Promise<ExecResult> => {
       expect(cmd).toContain("credential.list");
       return {
@@ -196,8 +196,7 @@ describe("opencode-v2 adapter", () => {
     __setExecForTest(execMock);
     const { listCredentialActives } = await import("./opencode-v2");
     const actives = await listCredentialActives();
-    expect(actives.get("cred_bbb")).toEqual({ integrationID: "opencode-go", active: true });
-    expect(actives.get("cred_aaa")?.active).toBe(false);
+    expect([...actives]).toEqual(["cred_bbb"]);
   });
 
   test("listCredentialActives throws on failure", async () => {

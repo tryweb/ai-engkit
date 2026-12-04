@@ -38,11 +38,14 @@ export async function collectProvidersMetaV2(): Promise<{
   // or another client activated a different key (verified live: Admin showed
   // 5. market@… while inference used 6. jonathan.iii.tw@…). Fall back to
   // list order only when the lookup fails or reports no active key.
-  let actives: Map<string, { integrationID: string; active: boolean }> = new Map();
+  // Assumption: active is global. credential.list is queried without
+  // location.directory; if OpenCode ever scopes active per-directory, a
+  // non-default directory may still misreport — re-check then.
+  let activeIds: Set<string> = new Set();
   try {
-    actives = await listCredentialActives();
+    activeIds = await listCredentialActives();
   } catch {
-    actives = new Map();
+    activeIds = new Set();
   }
   // V2 custom providers are stored in plural `providers` in opencode.json, not OPENCODE_PROVIDER.
   // Fetch via provider.list for runtime truth, plus fallback to env for legacy.
@@ -78,7 +81,7 @@ export async function collectProvidersMetaV2(): Promise<{
     ) as Array<{ type: "credential"; id: string; label: string; method: "key" | "oauth" }>;
     const keyCreds = credConnections.filter((c) => c.method === "key");
     const oauthCreds = credConnections.filter((c) => c.method === "oauth");
-    const trulyActive = keyCreds.find((c) => actives.get(c.id)?.active === true);
+    const trulyActive = keyCreds.find((c) => activeIds.has(c.id));
     const activeKeyId = trulyActive?.id ?? keyCreds[0]?.id ?? null;
     const customEnv = customProvidersEnv[integration.id] as ProvidersMap[string] | undefined;
     const customV2 = v2ProvidersMap[integration.id] as Record<string, unknown> | undefined;
