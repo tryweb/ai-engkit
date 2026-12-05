@@ -1,6 +1,18 @@
 ## [Unreleased]
 
 
+## [2.0.33] - 2026-12-05
+
+### Added
+- Steer agents to ctx_* for exploration, fix lean-ctx baseline backfill
+
+### Fixed
+- Teach direct lean-ctx.* calls first, add gateway fallback
+
+### Documentation
+- Record 2026-12-04 lean-ctx reliability re-evaluation
+- Record opencode-go credential stuck-active recovery via delete-and-recreate
+
 ## [2.0.32] - 2026-12-04
 
 ### Added
@@ -2673,7 +2685,7 @@
 
 ## Format
 
-[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.32...HEAD
+[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.33...HEAD
 [0.3.0]: https://github.com/tryweb/ai-engkit/releases/tag/v0.3.0
 [0.3.3]: https://github.com/tryweb/ai-engkit/compare/v0.3.0...v0.3.3
 [0.5.0]: https://github.com/tryweb/ai-engkit/compare/v0.3.3...v0.5.0
@@ -2885,3 +2897,4 @@
 [2.0.30]: https://github.com/tryweb/ai-engkit/compare/v2.0.29...v2.0.30
 [2.0.31]: https://github.com/tryweb/ai-engkit/compare/v2.0.30...v2.0.31
 [2.0.32]: https://github.com/tryweb/ai-engkit/compare/v2.0.31...v2.0.32
+[2.0.33]: https://github.com/tryweb/ai-engkit/compare/v2.0.32...v2.0.33
