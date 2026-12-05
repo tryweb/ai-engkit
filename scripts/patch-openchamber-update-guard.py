@@ -455,6 +455,18 @@ VERSION_PATCHES: dict[str, tuple[Patch, ...]] = {
     # check_version/classify: all three anchors unique, all classify as apply,
     # and a second patcher run is a byte-identical no-op.
     "2.8.2": PATCHES_V2_8_0,
+    # 2.9.0 keeps the v2.8 source shape: the executeUpdate anchor is
+    # byte-identical to 2.8.2; openchamber-routes.js gains failure-marker file,
+    # 503 update-status query and graceful-shutdown update-flow hardening;
+    # package-manager.js refactors fetch to fetchWithOutboundProxy;
+    # routes.js gains an outbound-proxy settings surface. All drift sits
+    # outside the guarded anchors; route sets are identical to 2.8.2 (no new
+    # update/upgrade endpoints) and the CLI still funnels through the guarded
+    # executeUpdate. Verified against the published @openchamber/web@2.9.0
+    # tarball (shasum f16d42d708de871d9c1eefb6ad374dca85b6f7a60262a5c8606637a46dd5c42b)
+    # with the module's own check_version/classify: all three anchors unique,
+    # all classify as apply.
+    "2.9.0": PATCHES_V2_8_0,
 }
 
 
