@@ -55,7 +55,15 @@ wait_for_provider() {
   auth="$(basic_auth)"
   while [ "$waited" -le "$timeout" ]; do
     if endpoint="$(managed_endpoint)"; then
-      provider_json="$(curl -fsS -m 3 -H "Authorization: Basic ${auth}" "${endpoint}/api/provider" 2>/dev/null || true)"
+      # /api/provider is location-scoped: activate $HOME/workspace first and
+      # pass it, otherwise data:[] even when providers exist (2.8.2+).
+      loc="$(printf '%s' "${HOME}/workspace" | jq -sRr @uri 2>/dev/null)" || loc=""
+      if [ -n "$loc" ]; then
+        curl -fsS -m 3 -H "Authorization: Basic ${auth}" -H "x-opencode-directory: ${loc}" "${endpoint}/api/location" >/dev/null 2>&1 || true
+        provider_json="$(curl -fsS -m 3 -H "Authorization: Basic ${auth}" "${endpoint}/api/provider?location%5Bdirectory%5D=${loc}" 2>/dev/null || true)"
+      else
+        provider_json="$(curl -fsS -m 3 -H "Authorization: Basic ${auth}" "${endpoint}/api/provider" 2>/dev/null || true)"
+      fi
       if [ -z "$provider_json" ]; then
         provider_json="$(curl -fsS -m 3 -H "Authorization: Basic ${auth}" "${endpoint}/provider" 2>/dev/null || true)"
       fi

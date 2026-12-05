@@ -29,7 +29,7 @@ MAX_DIRECTORIES=64
 MAX_PAGES_PER_DIRECTORY=50
 MAX_SESSIONS=800
 MAX_SECONDS=60
-for f in ${"$HOME"}/.config/openchamber/managed-opencode/*.json; do
+for f in $(find ${"$HOME"}/.config/openchamber/managed-opencode -maxdepth 2 -type f -name '*.json' -printf '%T@ %p\n' 2>/dev/null | sort -rn | cut -d' ' -f2-); do
   [ -f "\$f" ] || continue
   pid=\$(jq -r '.pid' "\$f" 2>/dev/null)
   port=\$(jq -r '.port' "\$f" 2>/dev/null)

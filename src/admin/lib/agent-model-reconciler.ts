@@ -135,12 +135,15 @@ export function parseV2Capabilities(stdout: string): CapabilityCatalog {
 export async function fetchCapabilityCatalog(deps: AgentModelsDeps, password: string): Promise<CapabilityCatalog> {
   const auth = Buffer.from(`opencode:${password}`).toString("base64");
   const managedDir = MANAGED_OPENCODE_DIR;
-  const script = `for f in ${managedDir}/*.json; do
+  const script = `for f in \$(find ${managedDir} -maxdepth 2 -type f -name '*.json' -printf '%T@ %p\\n' 2>/dev/null | sort -rn | cut -d' ' -f2-); do
   [ -f "\$f" ] || continue
   pid=\$(jq -r '.pid' "\$f" 2>/dev/null); port=\$(jq -r '.port' "\$f" 2>/dev/null)
   [ -n "\$pid" ] && [ -n "\$port" ] || continue; kill -0 "\$pid" 2>/dev/null || continue
-  curl -fsS -m 3 -H "Authorization: Basic ${auth}" "http://127.0.0.1:\${port}/api/model" 2>/dev/null && exit 0
-  curl -fsS -m 3 -H "Authorization: Basic ${auth}" "http://127.0.0.1:\${port}/api/provider" 2>/dev/null && exit 0
+  BASE="http://127.0.0.1:\${port}"
+  LOC=\$(printf '%s' "\$HOME/workspace" | jq -sRr @uri 2>/dev/null)
+  curl -fsS -m 3 -H "Authorization: Basic ${auth}" -H "x-opencode-directory: \$LOC" "\$BASE/api/location" >/dev/null 2>&1 || true
+  curl -fsS -m 3 -H "Authorization: Basic ${auth}" "\$BASE/api/model?location%5Bdirectory%5D=\$LOC" 2>/dev/null && exit 0
+  curl -fsS -m 3 -H "Authorization: Basic ${auth}" "\$BASE/api/provider?location%5Bdirectory%5D=\$LOC" 2>/dev/null && exit 0
   curl -fsS -m 3 -H "Authorization: Basic ${auth}" "http://127.0.0.1:\${port}/provider" 2>/dev/null && exit 0
 done
 exit 2`;

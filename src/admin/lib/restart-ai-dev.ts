@@ -91,13 +91,15 @@ export async function restartManagedOpenCode(
     const waitScript = `set -u
 MANAGED_DIR="${managedDirNoKill}"
 # Startup no-restart mode: wait for existing instance to be healthy, do not kill.
+LOC="$(printf '%s' "$HOME/workspace" | jq -sRr @uri 2>/dev/null)" || true
 for waited in 0 3 6 9 12 15 18 21 24 27 30 33 36 39 42 45 48 51 54 57 60 63 66 69 72 75 78 81 84 87 90 93 96 99 102 105 108 111 114 117 120; do
-  latest="$(ls -t "$MANAGED_DIR"/*.json 2>/dev/null | head -n1)"
+  latest="$(find "$MANAGED_DIR" -maxdepth 2 -type f -name '*.json' -printf '%T@ %p\\n' 2>/dev/null | sort -rn | cut -d' ' -f2- | head -n1)"
   [ -n "$latest" ] || { sleep 3; continue; }
   port="$(jq -r '.port // empty' "$latest" 2>/dev/null)"
   [ -n "$port" ] || { sleep 3; continue; }
   endpoint="http://127.0.0.1:$port"
-  if curl -fsS -m 3 -H 'Authorization: Basic ${authNoKill}' "$endpoint/api/provider" >/dev/null 2>&1; then
+  curl -fsS -m 3 -H 'Authorization: Basic ${authNoKill}' -H "x-opencode-directory: $LOC" "$endpoint/api/location" >/dev/null 2>&1 || true
+  if curl -fsS -m 3 -H 'Authorization: Basic ${authNoKill}' "$endpoint/api/provider?location%5Bdirectory%5D=$LOC" >/dev/null 2>&1; then
     exit 0
   fi
   if curl -fsS -m 3 -H 'Authorization: Basic ${authNoKill}' "$endpoint/global/health" >/dev/null 2>&1; then
@@ -121,7 +123,7 @@ exit 12`;
   const managedDir = MANAGED_OPENCODE_DIR.replace(/^~/, "$HOME");
   const script = `set -u
 MANAGED_DIR="${managedDir}"
-pid_file="$(ls -t "$MANAGED_DIR"/*.json 2>/dev/null | head -n1)" || {
+pid_file="$(find "$MANAGED_DIR" -maxdepth 2 -type f -name '*.json' -printf '%T@ %p\n' 2>/dev/null | sort -rn | cut -d' ' -f2- | head -n1)" || {
   printf '%s\n' 'managed-opencode pid file missing' >&2
   exit 10
 }

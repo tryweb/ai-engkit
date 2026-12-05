@@ -6,15 +6,26 @@ import {
   type ResolvedModel,
 } from "./agent-model-types";
 
-function buildManagedFetchScript(auth: string, endpoint: string): string {
+function buildManagedFetchScript(auth: string, endpoint: string, location = false): string {
+  // OpenChamber >= 2.8.2 scopes the managed registry per runtime
+  // ($MANAGED_DIR/web/<pid>.json), so enumerate recursively newest-first
+  // instead of a flat *.json glob (the flat entry is a stale pre-2.8.2 file).
+  // /api/provider and /api/model are location-scoped and return data:[] for
+  // unknown locations, so activate $HOME/workspace first and pass it as the
+  // location (activation makes any known project directory resolve providers).
+  const query = location
+    ? `LOC=\$(printf '%s' "\$HOME/workspace" | jq -sRr @uri 2>/dev/null)
+    curl -fsS -m 3 -H "Authorization: Basic ${auth}" -H "x-opencode-directory: \$LOC" "http://127.0.0.1:\${port}/api/location" >/dev/null 2>&1 || true
+    OUT=\$(curl -fsS -m 3 -H "Authorization: Basic ${auth}" "http://127.0.0.1:\${port}${endpoint}?location%5Bdirectory%5D=\$LOC" 2>/dev/null) && { printf '%s' "\$OUT"; exit 0; }`
+    : `OUT=\$(curl -fsS -m 3 -H "Authorization: Basic ${auth}" "http://127.0.0.1:\${port}${endpoint}" 2>/dev/null) && { printf '%s' "\$OUT"; exit 0; }`;
   return `for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-  for f in ${MANAGED_OPENCODE_DIR}/*.json; do
+  for f in \$(find ${MANAGED_OPENCODE_DIR} -maxdepth 2 -type f -name '*.json' -printf '%T@ %p\\n' 2>/dev/null | sort -rn | cut -d' ' -f2-); do
     [ -f "\$f" ] || continue
     pid=\$(jq -r '.pid' "\$f" 2>/dev/null)
     port=\$(jq -r '.port' "\$f" 2>/dev/null)
     [ -n "\$pid" ] && [ -n "\$port" ] || continue
     kill -0 "\$pid" 2>/dev/null || continue
-    OUT=\$(curl -fsS -m 3 -H "Authorization: Basic ${auth}" "http://127.0.0.1:\${port}${endpoint}" 2>/dev/null) && { printf '%s' "\$OUT"; exit 0; }
+    ${query}
   done
   sleep 1
 done
@@ -26,11 +37,11 @@ function buildV2AgentFetchScript(auth: string): string {
 }
 
 function buildV2ProviderFetchScript(auth: string): string {
-  return buildManagedFetchScript(auth, "/api/provider");
+  return buildManagedFetchScript(auth, "/api/provider", true);
 }
 
 function buildV2ModelFetchScript(auth: string): string {
-  return buildManagedFetchScript(auth, "/api/model");
+  return buildManagedFetchScript(auth, "/api/model", true);
 }
 
 function parseV2SubagentNames(stdout: string): readonly string[] | null {
@@ -65,7 +76,7 @@ export function buildRequestVerificationScript(auth: string, agent: string, mode
   const providerBase64 = model ? Buffer.from(model.providerID).toString("base64") : "";
   const modelBase64 = model ? Buffer.from(model.modelID).toString("base64") : "";
   const variantBase64 = model?.variant ? Buffer.from(model.variant).toString("base64") : "";
-  return `for f in ${MANAGED_OPENCODE_DIR}/*.json; do
+  return `for f in \$(find ${MANAGED_OPENCODE_DIR} -maxdepth 2 -type f -name '*.json' -printf '%T@ %p\\n' 2>/dev/null | sort -rn | cut -d' ' -f2-); do
   [ -f "\$f" ] || continue
   pid=\$(jq -r '.pid' "\$f" 2>/dev/null)
   port=\$(jq -r '.port' "\$f" 2>/dev/null)
@@ -93,7 +104,7 @@ exit 2`;
 
 function buildRecentRequestScript(auth: string, agent: string): string {
   const agentBase64 = Buffer.from(agent).toString("base64");
-  return `for f in ${MANAGED_OPENCODE_DIR}/*.json; do
+  return `for f in \$(find ${MANAGED_OPENCODE_DIR} -maxdepth 2 -type f -name '*.json' -printf '%T@ %p\\n' 2>/dev/null | sort -rn | cut -d' ' -f2-); do
   [ -f "\$f" ] || continue
   pid=\$(jq -r '.pid' "\$f" 2>/dev/null)
   port=\$(jq -r '.port' "\$f" 2>/dev/null)

@@ -61,7 +61,7 @@ in_container() { docker exec "$CONTAINER" sh -c "$1"; }
 get_managed_port() {
   local auth
   auth="$(printf 'opencode:%s' "$PASSWORD" | base64)"
-  in_container "for f in ~/.config/openchamber/managed-opencode/*.json; do pid=\$(jq -r .pid \"\$f\" 2>/dev/null); port=\$(jq -r .port \"\$f\" 2>/dev/null); if [ -n \"\$pid\" ] && [ -n \"\$port\" ] && kill -0 \"\$pid\" 2>/dev/null && curl -fsS -m 2 -H 'Authorization: Basic $auth' \"http://127.0.0.1:\$port/agent\" >/dev/null 2>&1; then echo \"\$port\"; break; fi; done"
+  in_container "for f in \$(find ~/.config/openchamber/managed-opencode -maxdepth 2 -type f -name "*.json" -printf "%T@ %p\\n" 2>/dev/null | sort -rn | cut -d" " -f2-); do pid=\$(jq -r .pid \"\$f\" 2>/dev/null); port=\$(jq -r .port \"\$f\" 2>/dev/null); if [ -n \"\$pid\" ] && [ -n \"\$port\" ] && kill -0 \"\$pid\" 2>/dev/null && curl -fsS -m 2 -H 'Authorization: Basic $auth' \"http://127.0.0.1:\$port/agent\" >/dev/null 2>&1; then echo \"\$port\"; break; fi; done"
 }
 
 opencode_api() {

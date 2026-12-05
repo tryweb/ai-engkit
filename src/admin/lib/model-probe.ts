@@ -216,7 +216,7 @@ export function buildProbeScript(auth: string, providerID: string, modelID: stri
   return `LAST_ERROR=""
 AUTH_B64='${authB64}'
 AUTH="Basic $(printf '%s' "$AUTH_B64" | base64 -d)"
-for f in ${MANAGED_OPENCODE_DIR}/*.json; do
+for f in $(find ${MANAGED_OPENCODE_DIR} -maxdepth 2 -type f -name '*.json' -printf '%T@ %p\n' 2>/dev/null | sort -rn | cut -d' ' -f2-); do
   [ -f "$f" ] || continue
   pid=$(jq -r '.pid' "$f" 2>/dev/null)
   port=$(jq -r '.port' "$f" 2>/dev/null)
