@@ -472,7 +472,7 @@ const DashboardContent: FC<{ data: DashboardData }> = ({ data }) => {
                 <div class="log-entry" key={e.id}>
                   <span class="step">{e.step}</span>
                   <span class={`status ${e.status === 'success' ? 'text-success' : e.status === 'failure' ? 'text-danger' : ''}`}>{e.status}</span>
-                  <span>{e.message}</span>
+                  <span class="msg">{e.message}</span>
                 </div>
               ))}
             </div>
@@ -661,9 +661,19 @@ const DashboardContent: FC<{ data: DashboardData }> = ({ data }) => {
               if (logViewer) {
                 var entry = document.createElement("div");
                 entry.className = "log-entry";
-                entry.innerHTML = '<span class="step">' + ev.step + '</span>' +
-                  '<span class="status ' + (ev.status === 'success' ? 'text-success' : ev.status === 'failure' ? 'text-danger' : '') + '">' + ev.status + '</span>' +
-                  '<span>' + (ev.message || '') + '</span>';
+                entry.textContent = "";
+                var tSpan = document.createElement("span");
+                tSpan.className = "step";
+                tSpan.textContent = ev.step;
+                var sSpan = document.createElement("span");
+                sSpan.className = "status " + (ev.status === 'success' ? 'text-success' : ev.status === 'failure' ? 'text-danger' : '');
+                sSpan.textContent = ev.status;
+                var mSpan = document.createElement("span");
+                mSpan.className = "msg";
+                mSpan.textContent = ev.message || '';
+                entry.appendChild(tSpan);
+                entry.appendChild(sSpan);
+                entry.appendChild(mSpan);
                 logViewer.appendChild(entry);
                 logViewer.scrollTop = logViewer.scrollHeight;
               }

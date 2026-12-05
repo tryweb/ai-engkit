@@ -586,11 +586,12 @@ pre { background: rgba(0,0,0,0.3); padding: 16px; border-radius: var(--radius); 
 .countdown { font-size: var(--text-sm); color: var(--text-muted); text-align: center; }
 
 /* SSE log */
-.log-viewer { max-height: 400px; overflow-y: auto; font-family: var(--font-mono); font-size: var(--text-code); background: rgba(0,0,0,0.3); border-radius: var(--radius); padding: 12px; }
-.log-entry { padding: 4px 0; display: flex; gap: 12px; }
-.log-entry .step { font-weight: 600; min-width: 120px; }
-.log-entry .status { min-width: 60px; }
-.log-entry .time { color: var(--text-muted); min-width: 80px; }
+.log-viewer { max-height: 400px; overflow-y: auto; overflow-x: hidden; font-family: var(--font-mono); font-size: var(--text-code); background: rgba(0,0,0,0.3); border-radius: var(--radius); padding: 12px; }
+.log-entry { padding: 4px 0; display: flex; gap: 12px; min-width: 0; }
+.log-entry .step { font-weight: 600; min-width: 120px; flex-shrink: 0; }
+.log-entry .status { min-width: 60px; flex-shrink: 0; }
+.log-entry .time { color: var(--text-muted); min-width: 80px; flex-shrink: 0; }
+.log-entry > span:last-child, .log-entry .msg { flex: 1; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
 
 /* Inline editing */
 .editable-field { display: flex; align-items: center; gap: 8px; }
@@ -688,6 +689,9 @@ pre { background: rgba(0,0,0,0.3); padding: 16px; border-radius: var(--radius); 
   }
   .db-health__header { flex-direction: column; align-items: flex-start; }
   .retention-actions button, .retention-card button { min-height: 44px; }
+  .log-entry { flex-wrap: wrap; gap: 4px 8px; }
+  .log-entry .step, .log-entry .status, .log-entry .time { min-width: 0; }
+  .log-entry > span:last-child, .log-entry .msg { flex-basis: 100%; }
 }
 
 /* JS-detected mobile — mirrors the media query above for devices where it fails to match */
@@ -724,6 +728,9 @@ pre { background: rgba(0,0,0,0.3); padding: 16px; border-radius: var(--radius); 
   min-height: 44px !important; padding: 10px 16px !important; font-size: var(--text-sm) !important;
 }
 .mobile .modal { max-width: min(480px, calc(100vw - 32px)); }
+.mobile .log-entry { flex-wrap: wrap; gap: 4px 8px; }
+.mobile .log-entry .step, .mobile .log-entry .status, .mobile .log-entry .time { min-width: 0; }
+.mobile .log-entry > span:last-child, .mobile .log-entry .msg { flex-basis: 100%; }
 
 /* Tablet: metric row 2 columns, third card spans full width; grid-2 stacks to avoid cramp */
 @media (max-width: 1024px) and (min-width: 769px) {

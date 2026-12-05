@@ -384,10 +384,10 @@ const UpgradeContent: FC<{ devBuild?: boolean } & Partial<VersionsViewData>> = (
           const viewer = document.getElementById("log-viewer");
           const entry = document.createElement("div");
           entry.className = "log-entry";
-          entry.innerHTML = '<span class="time">' + new Date(ev.timestamp).toLocaleTimeString() + '</span>' +
-            '<span class="step">' + ev.step + '</span>' +
-            '<span class="status ' + (ev.status === 'success' ? 'text-success' : ev.status === 'failure' ? 'text-danger' : '') + '">' + ev.status + '</span>' +
-            '<span>' + ev.message + '</span>';
+          entry.innerHTML = '<span class="time">' + escapeHtml(new Date(ev.timestamp).toLocaleTimeString()) + '</span>' +
+            '<span class="step">' + escapeHtml(ev.step) + '</span>' +
+            '<span class="status ' + (ev.status === 'success' ? 'text-success' : ev.status === 'failure' ? 'text-danger' : '') + '">' + escapeHtml(ev.status) + '</span>' +
+            '<span class="msg">' + escapeHtml(ev.message) + '</span>';
           viewer.appendChild(entry);
           viewer.scrollTop = viewer.scrollHeight;
           if (ev.status === "success" || ev.status === "failure") {
