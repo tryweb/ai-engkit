@@ -1,11 +1,17 @@
 import { readFileSync, writeFileSync, statSync } from "node:fs";
 const V2_ENV_PATH = "/opt/ai-engkit/.env.v2";
+// v2dev fallback: docker-compose.v2.dev.yml hard-requires `.env` (see the
+// ai-admin service env_file), and dev checkouts carry no `.env.v2`, so the
+// admin must read the same file compose injected. V2 prod mounts `.env.v2`
+// at V2_ENV_PATH, which keeps priority when present.
+const V2DEV_ENV_PATH = "/opt/ai-engkit/.env";
 
 /**
- * V2 Admin always uses the V2 environment file.
+ * V2 Admin resolves the V2 environment file, falling back to the dev-stack
+ * `.env` when no `.env.v2` is mounted.
  */
 export function resolveEnvPath(): string {
-  return V2_ENV_PATH;
+  return envPathIsFile(V2_ENV_PATH) ? V2_ENV_PATH : V2DEV_ENV_PATH;
 }
 
 export interface EnvVars {

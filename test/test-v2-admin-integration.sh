@@ -141,3 +141,21 @@ curl -fsS --max-time 30 -b "$TMP_DIR/cookies" "$ADMIN_URL/api/providers" -o "$TM
 jq -e 'type == "object" and (.providers | type == "array")' "$TMP_DIR/providers.json" >/dev/null \
   || fail "/api/providers payload unexpected: $(cat "$TMP_DIR/providers.json")"
 echo "PASS: V2 Admin providers endpoint returns metadata"
+
+# Agent Models state must be live, not stale-unavailable: after the
+# OpenChamber 2.8.2 managed-registry move (flat <pid>.json -> web/<pid>.json)
+# the live client silently reported an empty catalog, which disabled model
+# selection in the UI. Catch that regression here.
+curl -fsS --max-time 60 -b "$TMP_DIR/cookies" "$ADMIN_URL/api/agent-models" -o "$TMP_DIR/agent-models.json" \
+  || fail "GET /api/agent-models failed (body: $(cat "$TMP_DIR/agent-models.json" 2>/dev/null))"
+jq -e '.catalogAvailable == true and (.catalog | length) > 0' "$TMP_DIR/agent-models.json" >/dev/null \
+  || fail "/api/agent-models catalog unavailable or empty (registry discovery broken?): $(jq -c '{catalogAvailable, catalog: (.catalog | length)}' "$TMP_DIR/agent-models.json" 2>/dev/null)"
+echo "PASS: V2 Admin agent-models snapshot is live with a non-empty catalog"
+
+# No configured pin may point at a model the live catalog does not contain:
+# a retired model (e.g. opencode/beam-free, 2026-12) silently breaks the
+# affected subagent while the UI still shows the pin.
+jq -e '(.catalog) as $cat | [.agents[] | select((.configured // []) | length > 0) | select((.configured[0].model) as $c | ($cat | index($c) | not))] | length == 0' "$TMP_DIR/agent-models.json" >/dev/null \
+  || { jq -r '.catalog as $cat | .agents[] | select((.configured // []) | length > 0) | select((.configured[0].model) as $c | ($cat | index($c) | not)) | "\(.name): \(.configured[0].model) not in live catalog"' "$TMP_DIR/agent-models.json" 2>/dev/null || true
+       fail "a configured agent model is not in the live catalog (retired pin?)"; }
+echo "PASS: V2 Admin configured agent models all resolve in the live catalog"

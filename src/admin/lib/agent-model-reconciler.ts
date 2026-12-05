@@ -406,6 +406,18 @@ export function createAgentModelReconciler(deps: AgentModelsDeps) {
       for (const decision of decisions) {
         console.error(`[agent-models] decision ${JSON.stringify(decision)}`);
       }
+      // Retired-model early warning: a configured pin that the live catalog
+      // no longer contains (or whose provider is disconnected) goes stale
+      // silently until something tries to use it. Surface it as a WARNING
+      // line so it is greppable in startup logs and Admin UI log views.
+      for (const decision of decisions) {
+        const probe = decision.probe as string | undefined;
+        if (probe === "not_in_catalog" || probe === "provider_not_connected" || probe === "no_usable_model") {
+          console.error(
+            `[agent-models] WARNING agent=${decision.agent} status=${probe} configured=${decision.configured ?? "none"} desired=${decision.desired ?? "none"} — the configured model pin may be retired; re-run suggestions from the Agent Models page`,
+          );
+        }
+      }
       let failed = 0;
       const results: ReconcileAgentResult[] = [];
       const batchResults = await lib.applyAndVerifyBatch(changed, "readiness");
