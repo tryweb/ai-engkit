@@ -1,6 +1,11 @@
 ## [Unreleased]
 
 
+## [2.0.35] - 2026-12-05
+
+### Fixed
+- Wrap upgrade log messages on mobile
+
 ## [2.0.34] - 2026-12-05
 
 ### Added
@@ -2691,7 +2696,7 @@
 
 ## Format
 
-[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.34...HEAD
+[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.35...HEAD
 [0.3.0]: https://github.com/tryweb/ai-engkit/releases/tag/v0.3.0
 [0.3.3]: https://github.com/tryweb/ai-engkit/compare/v0.3.0...v0.3.3
 [0.5.0]: https://github.com/tryweb/ai-engkit/compare/v0.3.3...v0.5.0
@@ -2905,3 +2910,4 @@
 [2.0.32]: https://github.com/tryweb/ai-engkit/compare/v2.0.31...v2.0.32
 [2.0.33]: https://github.com/tryweb/ai-engkit/compare/v2.0.32...v2.0.33
 [2.0.34]: https://github.com/tryweb/ai-engkit/compare/v2.0.33...v2.0.34
+[2.0.35]: https://github.com/tryweb/ai-engkit/compare/v2.0.34...v2.0.35
