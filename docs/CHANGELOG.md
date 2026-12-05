@@ -1,6 +1,12 @@
 ## [Unreleased]
 
 
+## [2.0.34] - 2026-12-05
+
+### Added
+- Support OpenChamber 2.9.0 in update-guard, bump V2 pin 2.8.2→2.9.0
+- Bump OpenCode CLI 2.4.4→2.4.5, glab 1.134.0→1.135.0, gh 2.106.0→2.106.1, lean-ctx 3.12.11→3.12.13
+
 ## [2.0.33] - 2026-12-05
 
 ### Added
@@ -2685,7 +2691,7 @@
 
 ## Format
 
-[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.33...HEAD
+[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.34...HEAD
 [0.3.0]: https://github.com/tryweb/ai-engkit/releases/tag/v0.3.0
 [0.3.3]: https://github.com/tryweb/ai-engkit/compare/v0.3.0...v0.3.3
 [0.5.0]: https://github.com/tryweb/ai-engkit/compare/v0.3.3...v0.5.0
@@ -2898,3 +2904,4 @@
 [2.0.31]: https://github.com/tryweb/ai-engkit/compare/v2.0.30...v2.0.31
 [2.0.32]: https://github.com/tryweb/ai-engkit/compare/v2.0.31...v2.0.32
 [2.0.33]: https://github.com/tryweb/ai-engkit/compare/v2.0.32...v2.0.33
+[2.0.34]: https://github.com/tryweb/ai-engkit/compare/v2.0.33...v2.0.34
