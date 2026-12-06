@@ -142,7 +142,7 @@ describe("restartManagedOpenCode", () => {
     };
 
     // When
-    const result = await restartManagedOpenCode(fixture.deps);
+    const result = await restartManagedOpenCode(fixture);
 
     // Then: script still built and executed (auth comes from file at runtime)
     expect(result).toEqual({ ok: true });
