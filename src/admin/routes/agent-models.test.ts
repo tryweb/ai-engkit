@@ -66,14 +66,39 @@ describe("native V2 agent model writes", () => {
     expect(ctx.calls.some((c) => c.includes("agent-model-pinned.json.tmp"))).toBe(false);
   });
 
-  test("batch changes snapshot and restart once without inference by default", async () => {
+  test("batch apply returns 202 and finishes via job poll", async () => {
     const ctx = nativeFixture({ routing: { version: 1, chains: {} } });
-    const res = await request(ctx, "/api/agent-models", { changes: ["general", "explore"].map((agent) => ({ agent, entries })) });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ results: { general: { status: "configured" }, explore: { status: "configured" } } });
-    expect(ctx.restarts).toBe(1);
+    const app = createAgentModelsRoutes(ctx.deps);
+    const put = (path: string, body: unknown, method = "PUT") =>
+      app.request(`http://localhost${path}`, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const res = await put("/api/agent-models", { changes: ["general", "explore"].map((agent) => ({ agent, entries })) });
+    // Async shape: 202 with a job id, writes done sync, no restart yet.
+    expect(res.status).toBe(202);
+    const started = await res.json();
+    expect(started.written.sort()).toEqual(["explore", "general"]);
+    expect(typeof started.jobId).toBe("string");
     expect(ctx.calls.filter((c) => c.includes("snap_r="))).toHaveLength(1);
+    // Poll until the background job finishes restart+verify.
+    let job = null;
+    for (let i = 0; i < 60; i++) {
+      const poll = await app.request(`http://localhost/api/agent-models/apply/${started.jobId}`, { method: "GET" });
+      expect(poll.status).toBe(200);
+      job = await poll.json();
+      if (job.done !== null && job.done !== undefined) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(job?.done).not.toBeNull();
+    expect(job).not.toBeNull();
+    expect(job.results.general.status).toBe("configured");
+    expect(job.results.explore.status).toBe("configured");
+    expect(ctx.restarts).toBe(1);
     expect(ctx.calls.some((c) => c.includes('AGENT='))).toBe(false);
+  }, 30000);
+
+  test("apply job poll 404s on unknown id", async () => {
+    const ctx = nativeFixture();
+    const res = await request(ctx, "/api/agent-models/apply/does-not-exist", undefined, "GET");
+    expect(res.status).toBe(404);
   });
 
   test.each([null, {}, { changes: [null] }, { changes: [{ agent: "invalid/name", entries }] }, { changes: [{ agent: "general", entries: "bad" }] }])("rejects invalid batch %j", async (body) => {

@@ -163,7 +163,7 @@ for waited in 0 3 6 9 12 15 18 21 24 27 30 33 36 39 42 45 48 51 54 57 60 63 66 6
   sleep 3
   # Re-read the managed dir to discover the new process: lifecycle restarts
   # on a different port, so the original pid file is stale.
-  latest="$(ls -t "$MANAGED_DIR"/*.json 2>/dev/null | head -n1)"
+  latest="${managedRegistryLatestTS("$MANAGED_DIR")}"
   if [ -n "$latest" ]; then
     new_port="$(jq -r '.port // empty' "$latest" 2>/dev/null)"
     new_pid="$(jq -r '.pid // empty' "$latest" 2>/dev/null)"
@@ -173,7 +173,11 @@ for waited in 0 3 6 9 12 15 18 21 24 27 30 33 36 39 42 45 48 51 54 57 60 63 66 6
     fi
   fi
   endpoint="http://127.0.0.1:$port"
-  if curl -fsS -m 3 -H 'Authorization: Basic ${auth}' "$endpoint/api/provider" >/dev/null 2>&1; then
+  RLOC="$(printf '%s' "$HOME/workspace" | jq -sRr @uri 2>/dev/null)" || RLOC=""
+  if [ -n "$RLOC" ]; then
+    curl -fsS -m 3 -H 'Authorization: Basic ${auth}' -H "x-opencode-directory: $RLOC" "$endpoint/api/location" >/dev/null 2>&1 || true
+  fi
+  if [ -n "$RLOC" ] && curl -fsS -m 3 -H 'Authorization: Basic ${auth}' "$endpoint/api/provider?location%5Bdirectory%5D=$RLOC" >/dev/null 2>&1; then
     printf '%s\n' "$endpoint"
     exit 0
   fi

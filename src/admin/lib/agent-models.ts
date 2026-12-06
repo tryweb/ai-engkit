@@ -56,6 +56,20 @@ export const REAL_DEPS: AgentModelsDeps = {
   readEnv: readEnvFile,
 };
 
+export interface ApplyJobDone {
+  readonly results: Record<string, ApplyResult>;
+  readonly finishedAt: number;
+}
+export interface ApplyJob {
+  readonly id: string;
+  status: "running" | "done" | "failed";
+  readonly agents: readonly string[];
+  readonly verification: VerificationMode;
+  readonly startedAt: number;
+  done: ApplyJobDone | null;
+  error: string | null;
+}
+
 export function createAgentModelsLib(deps: AgentModelsDeps = REAL_DEPS) {
   const live = createAgentModelLiveClient(deps);
 
@@ -194,6 +208,57 @@ export function createAgentModelsLib(deps: AgentModelsDeps = REAL_DEPS) {
     }
   }
 
+  // In-memory apply jobs for the async PUT → poll API. Single-admin-container
+  // scope is sufficient: the UI polls the same container it PUT to. A container
+  // restart drops jobs; the UI reports unknown ids explicitly instead of
+  // hanging.
+  const applyJobs = new Map<string, ApplyJob>();
+
+  /** Start a background apply job: writes run sync (fast), restart+verify in background. */
+  async function applyBatchStart(
+    changes: readonly AgentModelChange[],
+    verification: VerificationMode,
+    writePhase: (c: readonly AgentModelChange[]) => Promise<{ readonly ok: boolean; readonly written: readonly string[]; readonly failed: Record<string, string>; readonly snapshot: string | null; readonly changes: readonly AgentModelChange[] }>,
+    finishPhase: (job: ApplyJob, snapshot: string | null, changes: readonly AgentModelChange[]) => Promise<void>,
+  ): Promise<{ readonly jobId: string; readonly written: readonly string[]; readonly failed: Record<string, string> }> {
+    const jobId = crypto.randomUUID();
+    const job: ApplyJob = {
+      id: jobId,
+      status: "running",
+      agents: changes.map((c) => c.agent),
+      verification,
+      startedAt: Date.now(),
+      done: null,
+      error: null,
+    };
+    applyJobs.set(jobId, job);
+    if (applyJobs.size > 20) {
+      const oldest = [...applyJobs.keys()][0];
+      if (oldest !== undefined && oldest !== jobId) applyJobs.delete(oldest);
+    }
+    const started = await writePhase(changes);
+    const snapshot = started.snapshot;
+    const frozenChanges = started.changes;
+    if (!started.ok) {
+      job.status = "failed";
+      job.error = "write phase failed before restart";
+      job.done = { results: {}, finishedAt: Date.now() };
+      return { jobId, written: [], failed: started.failed };
+    }
+    void finishPhase(job, snapshot, frozenChanges).then(
+      () => { if (job.status === "running") job.status = "done"; },
+      (err: unknown) => {
+        job.status = "failed";
+        job.error = err instanceof Error ? err.message : String(err);
+        job.done = { results: {}, finishedAt: Date.now() };
+      },
+    );
+    return { jobId, written: [...started.written], failed: started.failed };
+  }
+  function getApplyJob(jobId: string): ApplyJob | null {
+    return applyJobs.get(jobId) ?? null;
+  }
+
   async function applyAndVerifyBatch(changes: readonly AgentModelChange[], verification: VerificationMode = "readiness"): Promise<ReadonlyMap<string, ApplyResult>> {
     const backendTimeoutMs = verification === "inference" ? 300_000 : 180_000;
     const timeoutError: ApplyResult = { ok: false, status: "unverified", error: verification === "inference" ? "Apply timed out after 300 seconds; the configuration was written but verification did not complete. Check provider quota and try again." : "Apply timed out after 180 seconds; the configuration was written but readiness verification did not complete. Try again or check managed OpenCode health." };
@@ -324,6 +389,8 @@ export function createAgentModelsLib(deps: AgentModelsDeps = REAL_DEPS) {
     snapshotRoutingConfig,
     restoreRoutingConfig,
     applyAndVerifyBatch,
+    applyBatchStart,
+    getApplyJob,
     getServerPassword,
     fetchConnectedCatalog: live.fetchConnectedCatalog,
     fetchProviderSnapshot: live.fetchProviderSnapshot,

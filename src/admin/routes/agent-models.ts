@@ -6,6 +6,7 @@ import {
   REAL_DEPS,
   type AgentModelsDeps,
   type ApplyResult,
+  type ApplyJob,
 } from "../lib/agent-models";
 import { parseVerificationMode, type VerificationMode } from "../lib/agent-model-types";
 import { createAgentModelReconciler } from "../lib/agent-model-reconciler";
@@ -227,18 +228,87 @@ export function createAgentModelsRoutes(deps: AgentModelsDeps): Hono {
       }
     }
 
-    // Single snapshot/write/restart for the whole batch
+    // Async apply: write chains sync (fast, <30s), restart+verify in the
+    // background. The old single-PUT shape held the connection 150s+, past
+    // every reverse-proxy default timeout (Nginx 60s) — the browser got an
+    // HTML timeout page instead of JSON. Now PUT returns 202 immediately
+    // and the UI polls GET /api/agent-models/apply/:jobId.
     const batchChanges = parsed.changes.map((change) => ({ agent: change.agent.trim(), entries: change.entries }));
-    const results = await lib.applyAndVerifyBatch(batchChanges, parsed.verification);
-    const resultsRecord: Record<string, ApplyResult> = {};
-    for (const [agent, result] of results) {
-      resultsRecord[agent] = result;
-      if (result.ok) {
-        const change = batchChanges.find((ch) => ch.agent === agent);
-        await setPinnedAgent(deps, agent, (change?.entries.length ?? 0) > 0);
-      }
+    const started = await lib.applyBatchStart(
+      batchChanges,
+      parsed.verification,
+      // writePhase: snapshot + write all chains (no restart yet)
+      async (cs) => {
+        const written: string[] = [];
+        const failed: Record<string, string> = {};
+        const snap = await lib.snapshotRoutingConfig();
+        if (snap === null) {
+          for (const ch of cs) failed[ch.agent] = "could not snapshot routing config before applying";
+          return { ok: false, written, failed, snapshot: null, changes: cs };
+        }
+        for (const ch of cs) {
+          const chain = ch.entries;
+          if (chain.length > 0) {
+            const chainErr = validateAgentChain(chain as never);
+            if (chainErr !== null) { failed[ch.agent] = chainErr; continue; }
+          }
+          const w = await lib.writeAgentChain(ch.agent, chain as never);
+          if (!w.ok) { failed[ch.agent] = w.error ?? "routing write failed"; continue; }
+          written.push(ch.agent);
+        }
+        if (written.length === 0) return { ok: false, written, failed, snapshot: null, changes: cs };
+        return { ok: true, written, failed, snapshot: snap, changes: cs };
+      },
+      // finishPhase: restart + verify each written agent, then pin
+      async (job, snapshot, frozenChanges) => {
+        const snap = snapshot;
+        const effectiveChanges = frozenChanges;
+        const results: Record<string, ApplyResult> = {};
+        if (snap === null) {
+          for (const a of job.agents) results[a] = { ok: false, status: "write_failed", error: "missing routing snapshot" };
+          job.status = "failed";
+          job.done = { results, finishedAt: Date.now() };
+          return;
+        }
+        const restart = await deps.restart();
+        if ("error" in restart) {
+          const rb = await lib.restoreRoutingConfig(snap);
+          for (const a of job.agents) {
+            results[a] = rb.ok
+              ? { ok: false, status: "restart_failed", error: restart.error }
+              : { ok: false, status: "rollback_failed", error: `${restart.error}; ${rb.error ?? "rollback failed"}` };
+          }
+          job.status = "failed";
+          job.done = { results, finishedAt: Date.now() };
+          return;
+        }
+        let allOk = true;
+        for (const a of job.agents) {
+          const entries = effectiveChanges.find((ch) => ch.agent === a)?.entries ?? [];
+          const r = await lib.verifyAgent(a, entries, job.verification);
+          results[a] = r;
+          if (!r.ok) allOk = false;
+          else {
+            const change = effectiveChanges.find((ch) => ch.agent === a);
+            await setPinnedAgent(deps, a, (change?.entries.length ?? 0) > 0);
+          }
+        }
+        job.status = allOk ? "done" : "failed";
+        job.done = { results, finishedAt: Date.now() };
+      },
+    );
+    return c.json({ jobId: started.jobId, written: started.written, failed: started.failed }, 202);
+  });
+
+  // Poll endpoint for an async apply job. 404 unknown id (e.g. admin
+  // restarted mid-job) — the UI reports it explicitly instead of hanging.
+  agentModels.get("/api/agent-models/apply/:jobId", async (c) => {
+    const job: ApplyJob | null = lib.getApplyJob(c.req.param("jobId"));
+    if (job === null) return c.json({ error: "unknown apply job (admin may have restarted)" }, 404);
+    if (job.done === null) {
+      return c.json({ jobId: job.id, status: job.status, agents: job.agents, startedAt: job.startedAt });
     }
-    return c.json({ results: resultsRecord });
+    return c.json({ jobId: job.id, status: job.status, agents: job.agents, startedAt: job.startedAt, results: job.done.results, finishedAt: job.done.finishedAt, error: job.error });
   });
 
   agentModels.put("/api/agent-models/:agent", async (c) => {

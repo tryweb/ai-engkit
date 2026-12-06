@@ -877,33 +877,100 @@ const AgentModelsContent: FC<{ state: AgentModelsState }> = ({ state }) => {
             var el = status.querySelector('.probe-elapsed');
             if (el) el.textContent = elapsed + 's';
           }, 1000);
-          var deadlineMs = verification === 'inference' ? 310000 : 190000;
-          var controller = new AbortController();
-          var timeoutId = setTimeout(function () { controller.abort(); }, deadlineMs);
+          // Async apply: PUT returns 202 fast with a job id (writes are done);
+          // restart+verify runs server-side and the UI polls for completion.
+          // Never hold one request past proxy timeouts (Nginx default 60s).
+          // Non-JSON responses (gateway/proxy HTML error pages) are reported
+          // with their HTTP status instead of crashing JSON parsing.
+          var putController = new AbortController();
+          var putTimeoutId = setTimeout(function () { putController.abort(); }, 30000);
+          async function readJsonBody(response) {
+            var ct = (response.headers.get('content-type') || '').toLowerCase();
+            if (ct.indexOf('application/json') === -1) {
+              var text = '';
+              try { text = (await response.text()).slice(0, 200); } catch (e) { /* ignore */ }
+              throw { httpStatus: response.status, bodyPreview: text };
+            }
+            return response.json();
+          }
+          function finishApplyUI() {
+            clearTimeout(putTimeoutId);
+            clearInterval(timer);
+            applyBtn.disabled = false;
+            discardBtn.disabled = false;
+            enableTableRows();
+            status.textContent = '';
+            applyInProgress = false;
+          }
+          function failApplyUI(message) {
+            pending.forEach(function (entries, agent) { window.AgentModelsAttention.setApplyFailure(agent, true); });
+            batchStatus.style.color = 'var(--danger)';
+            batchStatus.textContent = message;
+            finishApplyUI();
+          }
           try {
             var changes = Array.from(pending.entries()).map(function (kv) { return { agent: kv[0], entries: kv[1] }; });
             var res = await fetch('/api/agent-models', {
               method: 'PUT',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ changes: changes, verification: verification }),
-              signal: controller.signal,
+              signal: putController.signal,
             });
-            clearTimeout(timeoutId);
-            var data = await res.json();
-            clearInterval(timer);
+            clearTimeout(putTimeoutId);
+            var startData;
+            try {
+              startData = await readJsonBody(res);
+            } catch (e) {
+              if (e && typeof e.httpStatus === 'number') {
+                failApplyUI('Apply request returned HTTP ' + e.httpStatus + ' (expected JSON): ' + (e.bodyPreview || '(empty body)') + '. The proxy or gateway may have timed out — reload in a minute to check whether the change was applied.');
+                return;
+              }
+              throw e;
+            }
             if (!res.ok) {
-              pending.forEach(function (entries, agent) { window.AgentModelsAttention.setApplyFailure(agent, true); });
-              batchStatus.style.color = 'var(--danger)';
-              batchStatus.textContent = data.error || ('HTTP ' + res.status);
-              applyBtn.disabled = false;
-              discardBtn.disabled = false;
-              enableTableRows();
-              status.textContent = '';
-              applyInProgress = false;
+              failApplyUI(startData.error || ('HTTP ' + res.status));
               return;
             }
-            // data.results is Record<agent, ApplyResult>
-            var results = data.results || {};
+            if (res.status !== 202 || !startData.jobId) {
+              failApplyUI('Unexpected apply response (expected a 202 + jobId). Reload to check current state.');
+              return;
+            }
+            var jobId = startData.jobId;
+            batchStatus.textContent = 'Restarting & verifying… (job ' + String(jobId).slice(0, 8) + ')';
+            var job = null;
+            var pollDeadline = Date.now() + 370000;
+            while (Date.now() < pollDeadline) {
+              await new Promise(function (r) { setTimeout(r, 5000); });
+              var pollRes;
+              try {
+                pollRes = await fetch('/api/agent-models/apply/' + encodeURIComponent(jobId));
+              } catch (e) {
+                continue;
+              }
+              var pollData;
+              try {
+                pollData = await readJsonBody(pollRes);
+              } catch (e) {
+                continue;
+              }
+              if (pollRes.status === 404) {
+                failApplyUI('Apply job not found (admin may have restarted). Reload to check current state.');
+                return;
+              }
+              if (!pollRes.ok) {
+                failApplyUI(pollData.error || ('Job poll HTTP ' + pollRes.status));
+                return;
+              }
+              job = pollData;
+              if (job.done !== null && job.done !== undefined) break;
+              batchStatus.textContent = 'Restarting & verifying… ' + elapsed + 's (job ' + String(jobId).slice(0, 8) + ')';
+            }
+            if (job === null || job.done === null || job.done === undefined) {
+              failApplyUI('Apply is still running after ~6 minutes. Reload to check current state; the change may already be applied.');
+              return;
+            }
+            // job.done.results is Record<agent, ApplyResult>
+            var results = (job.done && job.done.results) || {};
             renderBatchResults(results);
             var failed = Object.keys(results).filter(function (k) { return !results[k].ok; });
             var quotaWarned = Object.keys(results).filter(function (k) { return results[k].ok && results[k].status === 'applied_with_quota_warning'; });
@@ -943,11 +1010,11 @@ const AgentModelsContent: FC<{ state: AgentModelsState }> = ({ state }) => {
               status.textContent = '';
             }
             pending.forEach(function (entries, agent) { window.AgentModelsAttention.setApplyFailure(agent, true); });
-            applyBtn.disabled = false;
-            discardBtn.disabled = false;
-            enableTableRows();
-            status.textContent = e && e.name === 'AbortError' ? 'Timed out ⏱' : '';
-            applyInProgress = false;
+            if (e && e.name === 'AbortError') {
+              batchStatus.textContent = 'Apply request timed out after 30s without a job id. The change may still be applying — reload in a minute to check.';
+              status.textContent = 'Timed out ⏱';
+            }
+            finishApplyUI();
           }
         }
 
@@ -997,7 +1064,15 @@ const AgentModelsContent: FC<{ state: AgentModelsState }> = ({ state }) => {
               signal: controller.signal,
             });
             clearTimeout(timeoutId);
-            var data = await res.json();
+            var data;
+            try {
+              var sct = (res.headers.get('content-type') || '').toLowerCase();
+              data = sct.indexOf('application/json') === -1
+                ? { error: 'HTTP ' + res.status + ' (expected JSON — proxy or gateway may have timed out)' }
+                : await res.json();
+            } catch (e) {
+              data = { error: 'HTTP ' + res.status + ' (unreadable body — proxy or gateway may have timed out)' };
+            }
             clearInterval(timer);
             if (!res.ok) {
               window.AgentModelsAttention.setApplyFailure(editAgentName, true);
