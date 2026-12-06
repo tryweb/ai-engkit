@@ -8,7 +8,6 @@
  */
 
 import { createHash } from "node:crypto";
-import { MANAGED_OPENCODE_DIR, managedRegistryFindShell } from "./agent-model-types";
 import type { AgentModelsDeps } from "./agent-model-types";
 import { buildRequestVerificationScript as buildV2ProbeScript } from "./agent-model-live";
 
@@ -206,62 +205,6 @@ export async function computeProviderCredentialFingerprint(
   }
 }
 
-export function buildProbeScript(auth: string, providerID: string, modelID: string): string {
-  const body = JSON.stringify({
-    model: { providerID, modelID },
-    parts: [{ type: "text", text: "Reply with exactly OK." }],
-  });
-  const bodyB64 = Buffer.from(body).toString("base64");
-  const authB64 = Buffer.from(auth).toString("base64");
-  return `LAST_ERROR=""
-AUTH_B64='${authB64}'
-AUTH="Basic $(printf '%s' "$AUTH_B64" | base64 -d)"
-for f in $(${managedRegistryFindShell("${MANAGED_OPENCODE_DIR}")}); do
-  [ -f "$f" ] || continue
-  pid=$(jq -r '.pid' "$f" 2>/dev/null)
-  port=$(jq -r '.port' "$f" 2>/dev/null)
-  [ -n "$pid" ] && [ -n "$port" ] || continue
-  kill -0 "$pid" 2>/dev/null || continue
-  BASE="http://127.0.0.1:$port"
-  CREATE=$(jq -nc '{title:"model availability probe"}' | curl -fsS -m 5 -H "Authorization: $AUTH" -H 'Content-Type: application/json' -X POST "$BASE/session" -d @- 2>&1 || true)
-  SID=$(printf '%s' "$CREATE" | jq -r '.id // empty')
-  [ -n "$SID" ] || { LAST_ERROR="$CREATE"; continue; }
-  trap 'curl -fsS -m 5 -H "Authorization: $AUTH" -X DELETE "$BASE/session/$SID" >/dev/null 2>&1 || true' EXIT TERM INT
-  BODY=$(printf '%s' '${bodyB64}' | base64 -d)
-  PROMPT_EXIT=0
-  PROMPT=$(curl -fsS -m 5 -H "Authorization: $AUTH" -H 'Content-Type: application/json' -X POST "$BASE/session/$SID/prompt_async" -d "$BODY" 2>&1) || PROMPT_EXIT=$?
-  OUT=""
-  if [ "$PROMPT_EXIT" -ne 0 ]; then
-    OUT="$PROMPT"
-  else
-    for attempt in $(seq 1 120); do
-      STATUS=$(curl -sS -m 3 -H "Authorization: $AUTH" "$BASE/session/status" 2>&1 || true)
-      SESSION_STATUS=$(printf '%s' "$STATUS" | jq -c --arg sid "$SID" 'if type == "object" then (to_entries | map(select(.key == $sid) | .value) | .[0]) // (if (.type? != null or .message? != null) then . else empty end) else empty end' 2>/dev/null || true)
-      if [ -n "$SESSION_STATUS" ] && ! printf '%s' "$SESSION_STATUS" | jq -e 'select(.type == "busy")' >/dev/null 2>&1; then
-        OUT="$SESSION_STATUS"
-        break
-      fi
-      MESSAGES=$(curl -sS -m 3 -H "Authorization: $AUTH" "$BASE/session/$SID/message" 2>&1 || true)
-      if [ -n "$MESSAGES" ] && printf '%s' "$MESSAGES" | jq -e 'any(.[]?; .error? != null or .info.error? != null or (.info.role? == "assistant" and (any(.parts[]?.text?; strings | test("\\\\S")))))' >/dev/null 2>&1; then
-        OUT="$MESSAGES"
-        break
-      fi
-      sleep 0.5
-    done
-    [ -n "$OUT" ] || OUT="probe polling timed out after 90 seconds"
-  fi
-  trap - EXIT TERM INT
-  curl -fsS -m 5 -H "Authorization: $AUTH" -X DELETE "$BASE/session/$SID" >/dev/null 2>&1 || true
-  printf '%s' "$OUT"
-  exit 0
-done
-if [ -n "$LAST_ERROR" ]; then
-  printf '%s' "$LAST_ERROR"
-else
-  printf '%s' "managed opencode server unreachable"
-fi
-exit 2`;
-}
 
 /**
  * Classify a session-message response. Only confirmed-dead models block

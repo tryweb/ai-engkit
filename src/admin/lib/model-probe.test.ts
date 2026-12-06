@@ -5,7 +5,6 @@ import type { AgentModelsDeps } from "./agent-model-types";
 import {
   classifyProbeResponse,
   computeProviderCredentialFingerprint,
-  buildProbeScript,
   invalidateProbeCacheForProvider,
   pruneStaleProbeCacheForProvider,
   probeModel,
@@ -75,21 +74,6 @@ const observedNvidia410Payload = [{
   },
   parts: [],
 }];
-
-test("generated jq filter matches the observed NVIDIA 410 payload", async () => {
-  const script = buildProbeScript("encoded-auth", "nvidia", "deepseek-ai/deepseek-v4-flash");
-  const filterLine = script.split("\n").find((line) => line.includes("test("));
-  const filter = filterLine?.match(/jq -e '([^']+)'/)?.[1];
-  expect(filter).toBeDefined();
-  const path = `/tmp/model-probe-${crypto.randomUUID()}.json`;
-  await Bun.write(path, JSON.stringify(observedNvidia410Payload));
-  try {
-    const result = Bun.spawnSync(["jq", "-e", filter ?? "", path], { stdout: "pipe", stderr: "pipe" });
-    expect({ exitCode: result.exitCode, stderr: new TextDecoder().decode(result.stderr) }).toEqual({ exitCode: 0, stderr: "" });
-  } finally {
-    await unlink(path);
-  }
-});
 
 test("classifies the observed NVIDIA 410 payload as retired", () => {
   const result = classifyProbeResponse(JSON.stringify(observedNvidia410Payload), "nvidia", "deepseek-ai/deepseek-v4-flash");
@@ -321,41 +305,6 @@ describe("provider credential scoped model probe cache", () => {
     expect(result.reason).toContain("Rate limit exceeded");
     expect(result.reason).not.toContain("c2Vuc2l0aXZl");
     expect(result.reason).not.toContain("sk-secret-token-value");
-  });
-
-  test("probe script preserves session and message diagnostics", () => {
-    const script = buildProbeScript("encoded-auth", "provider", "model");
-
-    expect(script).toContain("CREATE=");
-    expect(script).toContain("prompt_async");
-    expect(script).not.toContain("POST \"$BASE/session/$SID/message\"");
-    expect(script).toContain("$BASE/session/$SID/message");
-    expect(script).toContain("$BASE/session/status");
-    expect(script).toContain("sleep 0.5");
-    expect(script).toContain("seq 1 120");
-    expect(script).toContain("-X DELETE \"$BASE/session/$SID\"");
-    expect(script).toContain("2>&1 || true");
-    expect(script).toContain("LAST_ERROR");
-    expect(script).toContain("AUTH_B64=");
-    expect(script).not.toContain('AUTH="Basic encoded-auth"');
-    expect(script).toContain('test("\\\\S")');
-    expect(script.indexOf("$BASE/session/status")).toBeLessThan(script.indexOf("$BASE/session/$SID/message"));
-    expect(script).toContain(".info.role? == \"assistant\"");
-    expect(script).toContain("to_entries");
-    expect(script).toContain("busy");
-    expect(script).toContain(".parts[]?.text?");
-  });
-
-  test("probe script does not embed raw auth or model identifiers", () => {
-    const auth = "secret'\"; echo pwned; #";
-    const providerID = "nvidia'\"; echo pwned; #";
-    const modelID = "model'\"; echo pwned; #";
-    const script = buildProbeScript(auth, providerID, modelID);
-
-    expect(script).not.toContain(auth);
-    expect(script).not.toContain(providerID);
-    expect(script).not.toContain(modelID);
-    expect(script).toContain("AUTH_B64=");
   });
 
   test("timeout diagnostics survive reload through the probe cache", async () => {
