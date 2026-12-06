@@ -245,14 +245,18 @@ export function createAgentModelsLib(deps: AgentModelsDeps = REAL_DEPS) {
       job.done = { results: {}, finishedAt: Date.now() };
       return { jobId, written: [], failed: started.failed };
     }
-    void finishPhase(job, snapshot, frozenChanges).then(
-      () => { if (job.status === "running") job.status = "done"; },
-      (err: unknown) => {
+    void (async () => {
+      try {
+        await finishPhase(job, snapshot, frozenChanges);
+        if (job.status === "running") job.status = "done";
+      } catch (err: unknown) {
+        // eslint-disable-next-line no-console
+        console.error(`[apply-job ${jobId}] finishPhase threw:`, err instanceof Error ? err.stack ?? err.message : String(err));
         job.status = "failed";
         job.error = err instanceof Error ? err.message : String(err);
         job.done = { results: {}, finishedAt: Date.now() };
-      },
-    );
+      }
+    })();
     return { jobId, written: [...started.written], failed: started.failed };
   }
   function getApplyJob(jobId: string): ApplyJob | null {

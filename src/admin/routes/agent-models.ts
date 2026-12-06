@@ -262,6 +262,8 @@ export function createAgentModelsRoutes(deps: AgentModelsDeps): Hono {
       // finishPhase: restart + verify each written agent, then pin
       async (job, snapshot, frozenChanges) => {
         const snap = snapshot;
+        const t0 = Date.now();
+        const step = (m: string) => console.error(`[apply-job ${job.id}] ${(Date.now() - t0) / 1000}s ${m}`);
         const effectiveChanges = frozenChanges;
         const results: Record<string, ApplyResult> = {};
         if (snap === null) {
@@ -270,7 +272,9 @@ export function createAgentModelsRoutes(deps: AgentModelsDeps): Hono {
           job.done = { results, finishedAt: Date.now() };
           return;
         }
+        step("restart begin");
         const restart = await deps.restart();
+        step(`restart done ok=${!("error" in restart)}`);
         if ("error" in restart) {
           const rb = await lib.restoreRoutingConfig(snap);
           for (const a of job.agents) {
@@ -285,7 +289,9 @@ export function createAgentModelsRoutes(deps: AgentModelsDeps): Hono {
         let allOk = true;
         for (const a of job.agents) {
           const entries = effectiveChanges.find((ch) => ch.agent === a)?.entries ?? [];
+          step(`verify begin ${a}`);
           const r = await lib.verifyAgent(a, entries, job.verification);
+          step(`verify done ${a} ok=${r.ok} status=${r.status}`);
           results[a] = r;
           if (!r.ok) allOk = false;
           else {
@@ -295,6 +301,7 @@ export function createAgentModelsRoutes(deps: AgentModelsDeps): Hono {
         }
         job.status = allOk ? "done" : "failed";
         job.done = { results, finishedAt: Date.now() };
+        step(`job ${job.status}`);
       },
     );
     return c.json({ jobId: started.jobId, written: started.written, failed: started.failed }, 202);
