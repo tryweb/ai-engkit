@@ -150,6 +150,7 @@ describe("POST /api/admin/restart — bind-source preflight", () => {
       const { deps, state } = createDeps();
       const v2deps: AdminRoutesDeps = {
         ...deps,
+        resolveEnvFile: () => "/opt/ai-engkit/.env.v2",
         getSelfBindSource: async (dest: string) => {
           seen.push(dest);
           if (dest === "/opt/ai-engkit/.env.v2") return "/host/.env.v2";

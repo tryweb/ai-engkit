@@ -19,6 +19,7 @@ export interface AdminRoutesDeps {
   readonly schedule: (fn: () => void, delayMs: number) => void;
   readonly resolveEffectiveAiAdmin: () => EffectiveCompose;
   readonly resolveHelperImage?: () => string;
+  readonly resolveEnvFile?: () => string;
   readonly getAiDevUptime?: () => Promise<number | null>;
 }
 
@@ -31,6 +32,7 @@ const REAL_DEPS: AdminRoutesDeps = {
   },
   resolveEffectiveAiAdmin: () => resolveEffectiveCompose(resolveOverlay({ readEnv: readEnvFile })),
   resolveHelperImage: resolveImageRef,
+  resolveEnvFile: resolveEnvPath,
   getAiDevUptime,
 };
 
@@ -137,7 +139,7 @@ export function createAdminRoutes(overrides: Partial<AdminRoutesDeps> = {}): Hon
       // Line-aware env path: V1 reads /opt/ai-engkit/.env, the V2 line reads
       // /opt/ai-engkit/.env.v2. A hardcoded V1 path makes the restart
       // preflight fail on V2 (HTTP 500, no side effects).
-      envSource = await deps.getSelfBindSource(resolveEnvPath());
+      envSource = await deps.getSelfBindSource(deps.resolveEnvFile?.() ?? resolveEnvPath());
       const effective = deps.resolveEffectiveAiAdmin();
       overlayActive = effective.overlayActive;
       baseFile = effective.files[0];

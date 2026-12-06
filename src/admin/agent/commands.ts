@@ -187,6 +187,7 @@ interface RealRestartDeps {
   runCommand: typeof runCommand;
   resolveEffectiveAiDev?: (project: string) => Promise<EffectiveCompose>;
   resolveEffectiveAiAdmin?: () => EffectiveCompose;
+  resolveEnvFile?: () => string;
 }
 
 /**
@@ -1980,6 +1981,7 @@ export function createRealCommandDeps(
     resolveEffectiveAiDev = (project: string) =>
       resolveValidatedEffectiveCompose({ readEnv: readEnvFile, project }),
     resolveEffectiveAiAdmin = () => resolveEffectiveCompose(resolveOverlay({ readEnv: readEnvFile })),
+    resolveEnvFile = resolveEnvPath,
   } = restartDeps;
   return {
     isUpgradeRunning: () => getState() === "running",
@@ -2015,7 +2017,7 @@ export function createRealCommandDeps(
             // base when active and non-empty) instead of the stale active file.
             const effective = resolveEffectiveAiAdmin();
             const baseFile = effective.files[0];
-            const envSource = await resolveSelfBindSource(resolveEnvPath());
+            const envSource = await resolveSelfBindSource(resolveEnvFile());
             const baseSource = baseFile === undefined ? null : await resolveSelfBindSource(baseFile);
             if (!envSource || !baseSource || baseFile === undefined) {
               return { success: false, message: "Failed to resolve host bind sources for ai-admin restart" };
@@ -2049,7 +2051,7 @@ export function createRealCommandDeps(
           const result = await runDockerCommand(
             buildRecreateSubcommand({
               project,
-              envFile: resolveEnvPath(),
+              envFile: resolveEnvFile(),
               effective,
               action: "up -d --force-recreate ai-dev",
               trace: " 2>&1",

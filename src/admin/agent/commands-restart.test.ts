@@ -29,7 +29,9 @@ const stagedOverlayEffective: EffectiveCompose = {
   overlayReference: "ep-design.yml",
 };
 
-const restartDeps = {
+const V2_ENV = "/opt/ai-engkit/.env.v2";
+const restartDepsV2 = {
+  resolveEnvFile: () => V2_ENV,
   getComposeProject: async () => "test-proj",
   getSelfBindSource: async (dest: string) => bindSources[dest] ?? null,
   dockerCommand: async (cmd: string, timeout: number) => {
@@ -42,14 +44,18 @@ const restartDeps = {
   },
   resolveEffectiveAiAdmin: () => noOverlayEffective,
 };
+const restartDeps = {
+  ...restartDepsV2,
+  resolveEnvFile: () => "/opt/ai-engkit/.env",
+};
 
 // Force the compose branch even in dev environments where
 // /opt/ai-engkit/compose.yml does not exist.
 const PULL_CMD = "pull ghcr.io/tryweb/ai-engkit:v2 2>&1";
-const aiDevComposeCmd = () =>
-  `compose -p test-proj --env-file ${resolveEnvPath()} -f /opt/ai-engkit/compose.yml up -d --force-recreate ai-dev 2>&1`;
-const aiAdminHelperArgs = () => {
-  const envSource = bindSources[resolveEnvPath()] ?? "/root/.env";
+const aiDevComposeCmd = (envFile = "/opt/ai-engkit/.env") =>
+  `compose -p test-proj --env-file ${envFile} -f /opt/ai-engkit/compose.yml up -d --force-recreate ai-dev 2>&1`;
+const aiAdminHelperArgs = (envFile = "/opt/ai-engkit/.env") => {
+  const envSource = bindSources[envFile] ?? "/root/.env";
   return [
   "docker", "run", "--rm", "--user", "0",
   "--entrypoint", "/usr/local/bin/docker",
@@ -116,13 +122,13 @@ describe("real restartContainer", () => {
     expect(runCommandCalls[0].args).toEqual([
       "docker", "run", "--rm", "--user", "0",
       "--entrypoint", "/usr/local/bin/docker",
-      "-v", `${bindSources[resolveEnvPath()] ?? "/root/.env"}:${bindSources[resolveEnvPath()] ?? "/root/.env"}:ro`,
+      "-v", `${bindSources["/opt/ai-engkit/.env"] ?? "/root/.env"}:${bindSources["/opt/ai-engkit/.env"] ?? "/root/.env"}:ro`,
       "-v", "/root/admin-data/upgrade-base.yml:/root/admin-data/upgrade-base.yml:ro",
       "-v", "/var/run/docker.sock:/var/run/docker.sock",
       "ghcr.io/tryweb/ai-engkit:v2",
       "compose", "-p", "test-proj",
       "--project-directory", "/root",
-      "--env-file", bindSources[resolveEnvPath()] ?? "/root/.env",
+      "--env-file", bindSources["/opt/ai-engkit/.env"] ?? "/root/.env",
       "-f", "/root/admin-data/upgrade-base.yml",
       "up", "-d", "--force-recreate", "ai-admin",
     ]);
@@ -157,6 +163,7 @@ describe("real restartContainer", () => {
 });
 
 describe("real restartContainer (V2 line)", () => {
+  const restartDeps = restartDepsV2;
   const V2_PULL_CMD = "pull ghcr.io/tryweb/ai-engkit:v2 2>&1";
 
   test("ai-admin pulls the v2 image, then recreates from compose via a helper container", async () => {
@@ -195,7 +202,7 @@ describe("real restartContainer (V2 line)", () => {
     const result = await deps.restartContainer("ai-dev");
 
     expect(result.success).toBe(true);
-    expect(dockerCalls.map((c) => c.cmd)).toEqual([aiDevComposeCmd()]);
+    expect(dockerCalls.map((c) => c.cmd)).toEqual([aiDevComposeCmd(V2_ENV)]);
     expect(runCommandCalls).toHaveLength(0);
   });
 });
