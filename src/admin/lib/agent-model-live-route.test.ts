@@ -235,7 +235,7 @@ describe("fetchSuccessfulRequestModel V2 gated on OMO_ENABLED=0", () => {
         expect(command).toContain("/api/experimental/session/${SESSION}/wait");
         expect(command).toContain("/api/session/${SESSION}/message");
         expect(command).toContain("location");
-        expect(command).toContain('"$HOME/workspace"');
+        expect(command).toContain('"$HOME/workspace/ai-engkit"');
         expect(command).toContain("jq -nc");
         expect(command).toContain("prompt");
         expect(command).toContain("'{agent:$agent,text:");

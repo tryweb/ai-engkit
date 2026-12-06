@@ -85,9 +85,14 @@ export function managedRegistryFindShell(dir = "$HOME/.config/openchamber/manage
   return `find ${dir} -maxdepth 2 -type f -name '*.json' -printf '%T@ %p\\n' 2>/dev/null | sort -rn | cut -d' ' -f2-`;
 }
 
-/** TS-template-literal spelling: $(find ...) with interpolation intact. */
+/** TS-template-literal spelling: $(find ...) with interpolation intact.
+ * NOTE: inside a TS template literal, `\\$` emits a literal backslash + `$`
+ * (i.e. `\$(`), which under `sh -c` is an *escaped* substitution — dash
+ * prints it literally and the loop iterates over the find output text.
+ * The correct emission is `\$(` with a SINGLE backslash (shell-escaped `$`),
+ * so this function is written with `\$` (not `\\$`). Do not "fix" it. */
 export function managedRegistryFindTS(dir: string = MANAGED_OPENCODE_DIR): string {
-  return `\\$(find ${dir} -maxdepth 2 -type f -name '*.json' -printf '%T@ %p\\\\n' 2>/dev/null | sort -rn | cut -d' ' -f2-)`;
+  return `\$(find ${dir} -maxdepth 2 -type f -name '*.json' -printf '%T@ %p\\n' 2>/dev/null | sort -rn | cut -d' ' -f2-)`;
 }
 
 /** Newest-first registry entry, for `latest="$(... | head -n1)"` use. */
