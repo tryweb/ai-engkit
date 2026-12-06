@@ -1,4 +1,5 @@
 import { isRecord } from "./agent-model-config";
+import { managedRegistryFindShell } from "./agent-model-types";
 import type { AgentModelsDeps } from "./agent-model-types";
 
 export type RecentRequestModel = {
@@ -29,7 +30,7 @@ MAX_DIRECTORIES=64
 MAX_PAGES_PER_DIRECTORY=50
 MAX_SESSIONS=800
 MAX_SECONDS=60
-for f in $(find ${"$HOME"}/.config/openchamber/managed-opencode -maxdepth 2 -type f -name '*.json' -printf '%T@ %p\n' 2>/dev/null | sort -rn | cut -d' ' -f2-); do
+for f in $(${managedRegistryFindShell()}); do
   [ -f "\$f" ] || continue
   pid=\$(jq -r '.pid' "\$f" 2>/dev/null)
   port=\$(jq -r '.port' "\$f" 2>/dev/null)

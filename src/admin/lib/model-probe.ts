@@ -8,6 +8,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { MANAGED_OPENCODE_DIR, managedRegistryFindShell } from "./agent-model-types";
 import type { AgentModelsDeps } from "./agent-model-types";
 import { buildRequestVerificationScript as buildV2ProbeScript } from "./agent-model-live";
 
@@ -25,7 +26,6 @@ export function parseModelReference(ref: string): { providerID: string; modelID:
   return { providerID: ref.slice(0, idx), modelID: ref.slice(idx + 1) };
 }
 
-const MANAGED_OPENCODE_DIR = "$HOME/.config/openchamber/managed-opencode";
 const HEALTH_CACHE_DIR = "$HOME/.cache/openchamber";
 const HEALTH_CACHE_PATH = `${HEALTH_CACHE_DIR}/agent-model-health.json`;
 const CONFIRMED_TTL_SECONDS = 86_400;
@@ -216,7 +216,7 @@ export function buildProbeScript(auth: string, providerID: string, modelID: stri
   return `LAST_ERROR=""
 AUTH_B64='${authB64}'
 AUTH="Basic $(printf '%s' "$AUTH_B64" | base64 -d)"
-for f in $(find ${MANAGED_OPENCODE_DIR} -maxdepth 2 -type f -name '*.json' -printf '%T@ %p\n' 2>/dev/null | sort -rn | cut -d' ' -f2-); do
+for f in $(${managedRegistryFindShell("${MANAGED_OPENCODE_DIR}")}); do
   [ -f "$f" ] || continue
   pid=$(jq -r '.pid' "$f" 2>/dev/null)
   port=$(jq -r '.port' "$f" 2>/dev/null)

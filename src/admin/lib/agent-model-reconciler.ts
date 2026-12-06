@@ -11,6 +11,7 @@ import { profileForAgent } from "./agent-model-role-profiles";
 import { parseModelReference, probeModel, type ProbeResult } from "./model-probe";
 import {
   MANAGED_OPENCODE_DIR,
+  managedRegistryFindTS,
   V2_SUBAGENT_AGENTS,
   V2_HIDDEN_MECHANISM_AGENTS,
   type AgentModelsDeps,
@@ -135,7 +136,7 @@ export function parseV2Capabilities(stdout: string): CapabilityCatalog {
 export async function fetchCapabilityCatalog(deps: AgentModelsDeps, password: string): Promise<CapabilityCatalog> {
   const auth = Buffer.from(`opencode:${password}`).toString("base64");
   const managedDir = MANAGED_OPENCODE_DIR;
-  const script = `for f in \$(find ${managedDir} -maxdepth 2 -type f -name '*.json' -printf '%T@ %p\\n' 2>/dev/null | sort -rn | cut -d' ' -f2-); do
+  const script = `for f in ${managedRegistryFindTS('${managedDir}')}; do
   [ -f "\$f" ] || continue
   pid=\$(jq -r '.pid' "\$f" 2>/dev/null); port=\$(jq -r '.port' "\$f" 2>/dev/null)
   [ -n "\$pid" ] && [ -n "\$port" ] || continue; kill -0 "\$pid" 2>/dev/null || continue

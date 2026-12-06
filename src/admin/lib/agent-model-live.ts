@@ -2,6 +2,7 @@ import { displayNameToKey, isRecord } from "./agent-model-config";
 import { createAgentModelHistoryClient } from "./agent-model-history";
 import {
   MANAGED_OPENCODE_DIR,
+  managedRegistryFindTS,
   type AgentModelsDeps,
   type ResolvedModel,
 } from "./agent-model-types";
@@ -19,7 +20,7 @@ function buildManagedFetchScript(auth: string, endpoint: string, location = fals
     OUT=\$(curl -fsS -m 3 -H "Authorization: Basic ${auth}" "http://127.0.0.1:\${port}${endpoint}?location%5Bdirectory%5D=\$LOC" 2>/dev/null) && { printf '%s' "\$OUT"; exit 0; }`
     : `OUT=\$(curl -fsS -m 3 -H "Authorization: Basic ${auth}" "http://127.0.0.1:\${port}${endpoint}" 2>/dev/null) && { printf '%s' "\$OUT"; exit 0; }`;
   return `for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-  for f in \$(find ${MANAGED_OPENCODE_DIR} -maxdepth 2 -type f -name '*.json' -printf '%T@ %p\\n' 2>/dev/null | sort -rn | cut -d' ' -f2-); do
+  for f in ${managedRegistryFindTS()}; do
     [ -f "\$f" ] || continue
     pid=\$(jq -r '.pid' "\$f" 2>/dev/null)
     port=\$(jq -r '.port' "\$f" 2>/dev/null)
@@ -76,7 +77,7 @@ export function buildRequestVerificationScript(auth: string, agent: string, mode
   const providerBase64 = model ? Buffer.from(model.providerID).toString("base64") : "";
   const modelBase64 = model ? Buffer.from(model.modelID).toString("base64") : "";
   const variantBase64 = model?.variant ? Buffer.from(model.variant).toString("base64") : "";
-  return `for f in \$(find ${MANAGED_OPENCODE_DIR} -maxdepth 2 -type f -name '*.json' -printf '%T@ %p\\n' 2>/dev/null | sort -rn | cut -d' ' -f2-); do
+  return `for f in ${managedRegistryFindTS()}; do
   [ -f "\$f" ] || continue
   pid=\$(jq -r '.pid' "\$f" 2>/dev/null)
   port=\$(jq -r '.port' "\$f" 2>/dev/null)
@@ -104,7 +105,7 @@ exit 2`;
 
 function buildRecentRequestScript(auth: string, agent: string): string {
   const agentBase64 = Buffer.from(agent).toString("base64");
-  return `for f in \$(find ${MANAGED_OPENCODE_DIR} -maxdepth 2 -type f -name '*.json' -printf '%T@ %p\\n' 2>/dev/null | sort -rn | cut -d' ' -f2-); do
+  return `for f in ${managedRegistryFindTS()}; do
   [ -f "\$f" ] || continue
   pid=\$(jq -r '.pid' "\$f" 2>/dev/null)
   port=\$(jq -r '.port' "\$f" 2>/dev/null)

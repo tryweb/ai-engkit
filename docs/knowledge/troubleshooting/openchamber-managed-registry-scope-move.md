@@ -68,3 +68,43 @@ The registry file is the only advertised handoff between OpenChamber and externa
 - startup-reconciliation
 - plugin-load
 - ci-cell1
+
+## Follow-up 2026-12-06: shared discovery helper + location scoping + a third failure surface
+
+The 2.8.2 fix covered only `scripts/reconcile-agent-models.sh`. The same flat
+glob lived in five admin TS files that generate shell scripts at runtime —
+all silently broken, but masked because startup reconciliation (now working)
+kept pins fresh:
+
+- `src/admin/lib/agent-model-live.ts` (`buildManagedFetchScript`,
+  `buildRequestVerificationScript`, `buildRecentRequestScript`)
+- `src/admin/lib/agent-model-history.ts`
+- `src/admin/lib/model-probe.ts`
+- `src/admin/lib/agent-model-reconciler.ts` (`fetchCapabilityCatalog`)
+- `src/admin/lib/restart-ai-dev.ts` (kill path AND no-restart health wait)
+
+A second, independent break hid behind the first: `/api/provider` and
+`/api/model` are location-scoped and return `data:[]` for unknown locations,
+so even a correct registry lookup yielded an empty catalog until the scripts
+activate `$HOME/workspace` (`GET /api/location` with `x-opencode-directory`)
+and pass `location[directory]` on every provider/model read.
+
+A third surface surfaced during verification: `resolveEnvPath()` unconditionally
+returned `/opt/ai-engkit/.env.v2`, which is not mounted on the v2dev compose
+stack (it hard-requires `.env`). Every `getServerPassword()` returned null, so
+the Admin API reported `catalogAvailable: false` even with a healthy managed
+server. Fixed with a `.env` fallback plus an injectable `resolveEnvFile` dep in
+the restart paths (`routes/admin`, `agent/commands`) so tests pin the file
+instead of depending on the host FS.
+
+All registry enumeration now flows through one helper family in
+`src/admin/lib/agent-model-types.ts`: `managedRegistryFindShell(dir)` (raw
+shell for `scripts/` reference), `managedRegistryFindTS(dir)` (escaped for TS
+template literals), `managedRegistryLatestTS(dirExpr)` (newest-first + head).
+The registry layout contract is asserted by
+`test/test-v2-admin-integration.sh` (snapshot live + non-empty catalog + every
+configured pin resolves in it), and `src/admin/lib/agent-model-reconciler.ts`
+emits a `[agent-models] WARNING` line for `not_in_catalog` /
+`provider_not_connected` / `no_usable_model` so the next retired model
+(e.g. `opencode/beam-free`, replaced by policy with `opencode/tinsel-alpha-free`
+on 2026-12-06) surfaces in startup logs instead of silently breaking a subagent.

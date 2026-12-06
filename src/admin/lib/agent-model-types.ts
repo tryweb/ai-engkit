@@ -74,6 +74,26 @@ export interface AgentModelsDeps {
 }
 
 export const MANAGED_OPENCODE_DIR = "$HOME/.config/openchamber/managed-opencode";
+
+/**
+ * Shell fragment enumerating managed-OpenCode registry entries (pid files)
+ * newest-first. OpenChamber >= 2.8.2 scopes the registry per runtime
+ * ($MANAGED_DIR/web/<pid>.json); a flat *.json glob only sees stale
+ * pre-2.8.2 entries, so every consumer must use this recursive form.
+ */
+export function managedRegistryFindShell(dir = "$HOME/.config/openchamber/managed-opencode"): string {
+  return `find ${dir} -maxdepth 2 -type f -name '*.json' -printf '%T@ %p\\n' 2>/dev/null | sort -rn | cut -d' ' -f2-`;
+}
+
+/** TS-template-literal spelling: $(find ...) with interpolation intact. */
+export function managedRegistryFindTS(dir: string = MANAGED_OPENCODE_DIR): string {
+  return `\\$(find ${dir} -maxdepth 2 -type f -name '*.json' -printf '%T@ %p\\\\n' 2>/dev/null | sort -rn | cut -d' ' -f2-)`;
+}
+
+/** Newest-first registry entry, for `latest="$(... | head -n1)"` use. */
+export function managedRegistryLatestTS(dirExpr: string): string {
+  return `$(find "${dirExpr}" -maxdepth 2 -type f -name '*.json' -printf '%T@ %p\\n' 2>/dev/null | sort -rn | cut -d' ' -f2- | head -n1)`;
+}
 export const VARIANTS = ["low", "medium", "high", "xhigh", "max"] as const;
 
 // V2 native routing configuration.
