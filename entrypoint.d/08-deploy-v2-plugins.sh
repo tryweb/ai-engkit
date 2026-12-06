@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Deploy the baked V2-line plugins (b1-routing, m3-enforcer) into the global
+# Deploy the baked plugins (b1-routing, m3-enforcer) into the global
 # OpenCode config plugins directory.
 #
-# V2 runtime: deploy baked native plugins on every boot. OpenCode auto-discovers
+# Deploy on every boot. OpenCode auto-discovers
 # direct .js files under the global plugins dir, so no opencode.json entry is
 # needed. Overwriting on every boot makes upgrades take effect on recreate.
 set -euo pipefail

@@ -5,10 +5,10 @@ ARG UPGRADE_PACKAGES=true
 ARG DOCKER_VERSION=29.10.1
 ARG COMPOSE_VERSION=5.8.1
 ARG BUILDX_VERSION=0.39.1
-ARG OPENCODE_VERSION=1.18.32
-ARG OPENCODE_CLI_PACKAGE=opencode-ai
+ARG OPENCODE_VERSION=2.4.5
+ARG OPENCODE_CLI_PACKAGE=@opencode/cli
 ARG OPENCODE_CLI_VERSION=${OPENCODE_VERSION}
-ARG OPENCHAMBER_VERSION=1.24.2
+ARG OPENCHAMBER_VERSION=2.9.0
 ARG GLAB_VERSION=1.135.0
 ARG PLAYWRIGHT_VERSION=1.65.2
 ARG PLAYWRIGHT_MCP_VERSION=0.0.86
@@ -18,6 +18,7 @@ ARG MARKSMAN_VERSION=2026-02-08
 ARG LEANCTX_VERSION=3.12.13
 ARG OPENSPEC_VERSION=2.3.0
 ARG CODEGRAPH_VERSION=1.6.7
+ARG GIT_GRAPH_VERSION=v1.2.0
 ARG AI_ENGKIT_VERSION=dev
 ARG USERNAME=devuser
 ARG USER_UID=1000
@@ -158,17 +159,9 @@ ENV LEAN_CTX_NO_COCKPIT=1
 # ── Global npm 套件（opencode / openchamber / openspec）
 # 清除 bun 緩存，確保插件正確安裝（避免版本跳轉時的緩存損壞問題）
 RUN rm -rf ~/.bun/install/cache && \
-    if [ "$OPENCODE_CLI_PACKAGE" = "opencode-ai" ]; then \
-      bun install -g opencode-ai@${OPENCODE_CLI_VERSION}; \
-    else \
-      # @opencode/cli selects its native binary via postinstall.mjs;
-      # --trust is required so bun runs it in non-interactive builds
-      bun install -g --trust @opencode/cli@${OPENCODE_CLI_VERSION}; \
-    fi && \
-    # @openchamber/web@1.24.1 fixed the unpublishable @openchamber/sdk pin
-    # (openchamber#3633, web@1.24.0 shipped with unpublished sdk@1.23.1) and declares
-    # the zod runtime dependency (openchamber#3635). Direct registry install is safe
-    # again; the web@1.24.0 tarball-patch workaround was removed with the 1.24.1 bump.
+    # @opencode/cli selects its native binary via postinstall.mjs;
+    # --trust is required so bun runs it in non-interactive builds
+    bun install -g --trust @opencode/cli@${OPENCODE_CLI_VERSION} && \
     bun install -g @openchamber/web@${OPENCHAMBER_VERSION} --trust && \
     bun install -g @fission-ai/openspec@${OPENSPEC_VERSION} --trust && \
     bun install -g @code-yeongyu/comment-checker --trust && \
@@ -190,16 +183,12 @@ RUN OPENCHAMBER_PACKAGE_DIR=/home/${USERNAME}/.bun/install/global/node_modules/@
     OPENCHAMBER_EXPECTED_VERSION=${OPENCHAMBER_VERSION} \
     python3 /opt/ai-engkit/scripts/patch-openchamber-update-guard.py
 # Fail the build loudly if the installed CLIs do not match the requested pins
-# (a V1/V2 bin shadowing or a wrong-track install must never ship silently).
+# (a wrong-track install must never ship silently).
 RUN set -eu; \
-    echo "gate: OPENCODE_CLI_PACKAGE=${OPENCODE_CLI_PACKAGE:-opencode-ai} OPENCODE_CLI_VERSION=${OPENCODE_CLI_VERSION:-} OPENCHAMBER_VERSION=${OPENCHAMBER_VERSION:-}"; \
+    echo "gate: OPENCODE_CLI_VERSION=${OPENCODE_CLI_VERSION:-} OPENCHAMBER_VERSION=${OPENCHAMBER_VERSION:-}"; \
     echo "gate: opencode=$(opencode --version 2>&1 | head -1)"; \
     echo "gate: openchamber=$(openchamber --version 2>&1 | head -1)"; \
-    if [ "${OPENCODE_CLI_PACKAGE:-opencode-ai}" = "opencode-ai" ]; then \
-      opencode --version | grep -q "1\."; \
-    else \
-      opencode --version | grep -q "2\."; \
-    fi; \
+    opencode --version | grep -q "2\."; \
     test "$(openchamber --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)" = "${OPENCHAMBER_VERSION}"
 
 # OpenChamber ships PNG/SVG favicons but browsers also request /favicon.ico.
@@ -342,6 +331,20 @@ RUN mkdir -p /opt/ai-engkit && echo "$AI_ENGKIT_VERSION" > /opt/ai-engkit/VERSIO
     rm -rf /tmp/superpowers-bake && \
     chown -R ${USERNAME}:${USERNAME} /opt/opencode
 
+# 預裝 OpenChamber Git Graph extension 到 image 中，供 entrypoint 部署到
+# OpenChamber 資料目錄（extensions/ + extensions.json 註冊）。
+# 上游已補上 MIT 授權（openchamber-git-graph#5）並有 release tag，可合法重新散佈。
+# Pin tag，build 時驗證 LICENSE 與 package.json 的 MIT 標示，錨定漂移就失敗。
+RUN mkdir -p /opt/openchamber/extensions && \
+    cd /tmp && \
+    git clone --depth 1 --branch ${GIT_GRAPH_VERSION} https://github.com/MltStephane/openchamber-git-graph.git git-graph-bake && \
+    test -f git-graph-bake/LICENSE && \
+    grep -q '"license": "MIT"' git-graph-bake/package.json && \
+    rm -rf /opt/openchamber/extensions/git-graph && \
+    cp -r git-graph-bake /opt/openchamber/extensions/git-graph && \
+    rm -rf /tmp/git-graph-bake && \
+    chown -R ${USERNAME}:${USERNAME} /opt/openchamber
+
 # OpenChamber registration reconcile — shipped at a fixed path so both upgrade
 # paths (host upgrade.sh, admin runUpgrade) can exec it inside ai-dev.
 COPY --chmod=0755 scripts/reconcile-openchamber-projects.sh /opt/ai-engkit/scripts/reconcile-openchamber-projects.sh
@@ -351,12 +354,12 @@ COPY --chmod=0755 scripts/reconcile-agent-models.sh /opt/ai-engkit/scripts/recon
 COPY .opencode/baked-skills /opt/opencode/baked-skills
 RUN chown -R ${USERNAME}:${USERNAME} /opt/opencode/baked-skills
 
-# ── V2 line plugins (routing/fallback + todo continuation) ─────────────
+# ── Baked plugins (routing/fallback + todo continuation) ─────────────
 # Baked self-contained because a local file plugin under
 # ~/.config/opencode/plugins/ does NOT get `@opencode/plugin` resolved by the
 # runtime ("Cannot find package '@opencode/plugin'"); each bundle must inline
 # it. Built here with the matching @opencode/plugin version; single .js files
-# ship, and entrypoint.d/08-deploy-v2-plugins.sh deploys them on the V2 runtime. Sources: src/v2-plugins/b1-routing,
+# ship, and entrypoint.d/08-deploy-v2-plugins.sh deploys them. Sources: src/v2-plugins/b1-routing,
 # src/v2-plugins/m3-enforcer (see docs/knowledge/tooling/v2-plugin-bake.md plus
 # trial/B1-VERIFY.md, trial/M3-VERIFY.md). The build dir is discarded.
 # Runs in the root section (USER root above): /opt/opencode is app-owned here,
@@ -364,25 +367,21 @@ RUN chown -R ${USERNAME}:${USERNAME} /opt/opencode/baked-skills
 COPY src/v2-plugins/b1-routing /opt/opencode/v2-plugins-build/src/b1-routing
 COPY src/v2-plugins/m3-enforcer /opt/opencode/v2-plugins-build/src/m3-enforcer
 RUN set -eu; \
-    if [ "$OPENCODE_CLI_PACKAGE" = "@opencode/cli" ]; then \
-      rm -rf /opt/opencode/v2-plugins-build/src/*/dist && \
-      mkdir -p /opt/opencode/v2-plugins && \
-      cd /opt/opencode/v2-plugins-build && \
-      bun init -y >/dev/null 2>&1 && \
-      bun add "@opencode/plugin@${OPENCODE_CLI_VERSION}" >/dev/null 2>&1 && \
-      bun build ./src/b1-routing/index.ts --outfile /opt/opencode/v2-plugins/b1-routing.js --target bun --format esm && \
-      bun build ./src/m3-enforcer/index.ts --outfile /opt/opencode/v2-plugins/m3-enforcer.js --target bun --format esm && \
-      rm -rf /opt/opencode/v2-plugins-build && \
-      chown -R ${USERNAME}:${USERNAME} /opt/opencode/v2-plugins && \
-      ls -la /opt/opencode/v2-plugins; \
-    else \
-      rm -rf /opt/opencode/v2-plugins-build; \
-    fi
+    rm -rf /opt/opencode/v2-plugins-build/src/*/dist && \
+    mkdir -p /opt/opencode/v2-plugins && \
+    cd /opt/opencode/v2-plugins-build && \
+    bun init -y >/dev/null 2>&1 && \
+    bun add "@opencode/plugin@${OPENCODE_CLI_VERSION}" >/dev/null 2>&1 && \
+    bun build ./src/b1-routing/index.ts --outfile /opt/opencode/v2-plugins/b1-routing.js --target bun --format esm && \
+    bun build ./src/m3-enforcer/index.ts --outfile /opt/opencode/v2-plugins/m3-enforcer.js --target bun --format esm && \
+    rm -rf /opt/opencode/v2-plugins-build && \
+    chown -R ${USERNAME}:${USERNAME} /opt/opencode/v2-plugins && \
+    ls -la /opt/opencode/v2-plugins
 
 # ── ai-admin dashboard ─────────────────────────────────
 COPY src/admin/ /opt/admin/
 RUN bun install --cwd /opt/admin --no-cache 2>/dev/null || true
-RUN if [ "$OPENCODE_CLI_PACKAGE" = "@opencode/cli" ]; then rm -rf /root/.bun/install/cache/@typescript; fi
+RUN rm -rf /root/.bun/install/cache/@typescript
 
 # ── Admin test fixtures (compose-overlay integration suite) ──
 # compose-overlay.integration.test.ts shells out to real `docker compose`

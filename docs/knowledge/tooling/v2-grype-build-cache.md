@@ -1,4 +1,4 @@
-# Remove Build-Only Bun Cache Artifacts from V2 Images
+# Remove Build-Only Bun Cache Artifacts from Images
 
 ## Context
 
@@ -12,13 +12,11 @@ The V2 Dockerfile bundles self-contained OpenCode plugins and performs a root-ow
 
 ## Solution
 
-After the Admin install, prune only the cached TypeScript native compiler in V2 builds:
+After the Admin install, prune only the cached TypeScript native compiler:
 
 ```dockerfile
-RUN if [ "$OPENCODE_CLI_PACKAGE" = "@opencode/cli" ]; then rm -rf /root/.bun/install/cache/@typescript; fi
+RUN rm -rf /root/.bun/install/cache/@typescript
 ```
-
-Keep the cleanup gated on `OPENCODE_CLI_PACKAGE=@opencode/cli` so V1 builds are unchanged.
 
 ## Why It Works
 
@@ -26,7 +24,7 @@ The V2 plugins are emitted as self-contained bundles before the cache is removed
 
 ## Side Effects / Tradeoffs
 
-- The V2 image no longer contains the cached `@typescript` native compiler; if a future runtime path needs it, install it outside the disposable package cache.
+- The image no longer contains the cached `@typescript` native compiler; if a future runtime path needs it, install it outside the disposable package cache.
 - Keep the cleanup narrow. Removing the entire Bun cache could affect unrelated packages installed into the Admin image.
 
 ## Evidence

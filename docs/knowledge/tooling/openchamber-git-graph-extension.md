@@ -23,8 +23,14 @@ pin and what not to bake.
 
 ## Solution
 
-Install the extension through the official UI flow; no repo or image change
-is required.
+Baked into the image since ai-engkit v2 (Dockerfile `ARG GIT_GRAPH_VERSION`,
+cloned to `/opt/openchamber/extensions/git-graph`; `entrypoint.d/09-deploy-
+openchamber-extensions.sh` syncs it into the OpenChamber data dir and merges
+the `extensions.json` registration with the `service` capability pre-granted).
+Fresh installs get the panel + page with no manual steps; an explicit user
+removal (Settings → Extensions → Remove) is respected and never re-registered.
+
+Manual fallback (unchanged, still works):
 
 1. OpenChamber → Settings → Extensions → Add extension.
 2. Paste the Git URL (pin a commit with `#`, e.g.
@@ -71,13 +77,15 @@ operations remain available via terminal and the built-in Git panel.
 
 ## Side Effects / Tradeoffs
 
-- **Decision: do NOT bake into the ai-engkit image.** The repo carries no
-  LICENSE file and no `license` field in `package.json` (all rights
-  reserved by default) — redistributing it inside our image is a legal risk.
-  Revisit only if upstream adds an OSI license AND ships release tags AND
-  stays compatible across two OpenChamber majors. Until then this entry (pin
-  + verified flow) is the supported path.
-- Single-maintainer side project (8 stars, "personal extension, no
+- **Bake decision (revisited 2026-12-07): now baked.** The original
+  do-not-bake call rested on three conditions, all met: upstream added the
+  MIT license (`LICENSE` + `"license": "MIT"`, issue #5, closed 2026-12-06),
+  ships release tags (`v1.2.0` pinned via `GIT_GRAPH_VERSION`), and declares
+  `engines.openchamber >= 1.24.0`, compatible with the OpenChamber 2.x in this
+  image. The license gate in the Dockerfile (`LICENSE` file
+  + MIT field check) fails the build on anchor drift instead of silently
+  shipping reduced coverage.
+- Single-maintainer side project ("personal extension, no
   third-party users" per its own docs): pin the verified commit, re-verify
   after any OpenChamber minor bump (the 2.8.1→2.8.2 managed-registry move is
   a reminder that guest-adjacent internals do shift).
@@ -113,7 +121,9 @@ operations remain available via terminal and the built-in Git panel.
 
 ## Related Files
 
-- (none in repo — third-party extension, deliberately not vendored)
+- `Dockerfile` (`ARG GIT_GRAPH_VERSION`, baked source at `/opt/openchamber/extensions/git-graph`)
+- `entrypoint.d/09-deploy-openchamber-extensions.sh` (data-dir sync + `extensions.json` registration)
+- `THIRD-PARTY-NOTICES.md` (MIT attribution row)
 - `docs/knowledge/tooling/v2-plugin-bake.md` (contrast: first-party baked
   bundles vs third-party UI extensions)
 - Upstream: `https://github.com/MltStephane/openchamber-git-graph`
@@ -127,4 +137,4 @@ operations remain available via terminal and the built-in Git panel.
 - extensions
 - guest-service
 - v1-parity
-- do-not-bake
+- baked

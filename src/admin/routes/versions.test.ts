@@ -34,13 +34,14 @@ test("resolveUpdateStableTag picks v2-dev when rolling, otherwise v2", () => {
   expect(resolveUpdateStableTag("v2.0.0", null)).toBe("v2");
 });
 
-test("V2 omits the removed oh-my-openagent row", () => {
+test("omits the removed oh-my-openagent row and reports baked extensions", () => {
   const v2 = buildVersionCategories();
   expect(v2["plugin"]).toBeUndefined();
   expect(v2["skills"]["superpowers"]).toContain("baked-plugins/superpowers");
+  expect(v2["extensions"]["git-graph"]).toContain("openchamber/extensions/git-graph");
 });
 
-test("V2 probes never resolve npm latest (no unpinned bunx)", () => {
+test("probes never resolve npm latest (no unpinned bunx)", () => {
   // Every V2 probe must read something installed, never the registry.
   for (const commands of Object.values(buildVersionCategories())) {
     for (const cmd of Object.values(commands)) {
