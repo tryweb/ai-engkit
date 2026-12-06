@@ -38,6 +38,18 @@ const REAL_DEPS: AiDevRestartDeps = {
   dockerCommand,
 };
 
+// Password for managed-server basic auth. Container env first (compose
+// injects it on stacks that do), then the env file resolveEnvPath() selects
+// (.env.v2 on prod, .env fallback on v2dev). The old code read only the
+// container env, so prod admin — injected with ADMIN_PASSWORD alone —
+// probed with an empty password: every health check 401'd for the full
+// 180s window while the server itself was already healthy.
+function serverPassword(readEnv: () => Record<string, string>): string {
+  const fromEnv = readEnv()["OPENCODE_SERVER_PASSWORD"]?.trim();
+  if (fromEnv) return fromEnv;
+  return readEnvFile()["OPENCODE_SERVER_PASSWORD"]?.trim() ?? "";
+}
+
 const REAL_MANAGED_DEPS: ManagedRestartDeps = {
   exec: execInAiDev,
   readEnv: readEnvFile,
@@ -85,7 +97,7 @@ export async function restartManagedOpenCode(
 ): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
   const noRestart = deps.readEnv()["RECONCILE_STARTUP_NO_RESTART"] === "1";
   if (noRestart) {
-    const passwordNoKill = deps.readEnv()["OPENCODE_SERVER_PASSWORD"] ?? "";
+    const passwordNoKill = serverPassword(deps.readEnv);
     const authNoKill = Buffer.from(`opencode:${passwordNoKill}`).toString("base64");
     const managedDirNoKill = MANAGED_OPENCODE_DIR.replace(/^~/, "$HOME");
     const waitScript = `set -u
@@ -118,7 +130,7 @@ exit 12`;
       return { ok: false, error: e instanceof Error ? e.message : String(e) };
     }
   }
-  const password = deps.readEnv()["OPENCODE_SERVER_PASSWORD"] ?? "";
+  const password = serverPassword(deps.readEnv);
   const auth = Buffer.from(`opencode:${password}`).toString("base64");
   const managedDir = MANAGED_OPENCODE_DIR.replace(/^~/, "$HOME");
   const script = `set -u
