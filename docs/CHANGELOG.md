@@ -1,6 +1,17 @@
 ## [Unreleased]
 
 
+## [2.0.37] - 2026-12-06
+
+### Added
+- Async apply — PUT returns 202 with job id, UI polls for completion
+
+### Fixed
+- Pass mocked deps (not fixture.deps) in env-file fallback test
+- Poll endpoint includes done envelope so UI stops polling
+- Restart uses env-file password fallback, not container env only
+- Trace async apply job steps, log finishPhase throws
+
 ## [2.0.36] - 2026-12-06
 
 ### Fixed
@@ -2715,7 +2726,7 @@
 
 ## Format
 
-[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.36...HEAD
+[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.37...HEAD
 [0.3.0]: https://github.com/tryweb/ai-engkit/releases/tag/v0.3.0
 [0.3.3]: https://github.com/tryweb/ai-engkit/compare/v0.3.0...v0.3.3
 [0.5.0]: https://github.com/tryweb/ai-engkit/compare/v0.3.3...v0.5.0
@@ -2931,3 +2942,4 @@
 [2.0.34]: https://github.com/tryweb/ai-engkit/compare/v2.0.33...v2.0.34
 [2.0.35]: https://github.com/tryweb/ai-engkit/compare/v2.0.34...v2.0.35
 [2.0.36]: https://github.com/tryweb/ai-engkit/compare/v2.0.35...v2.0.36
+[2.0.37]: https://github.com/tryweb/ai-engkit/compare/v2.0.36...v2.0.37
