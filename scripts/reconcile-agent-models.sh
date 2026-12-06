@@ -157,7 +157,6 @@ reconcile() {
   return 0
 }
 
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/agent-model-health.sh"
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   reconcile || true
