@@ -1,6 +1,25 @@
 ## [Unreleased]
 
 
+## [2.0.36] - 2026-12-06
+
+### Fixed
+- Drop deleted agent-model-health.sh from image build
+- Verify sessions in a real project dir, fix registry helper escaping
+- Inject env-file resolution, keep restart tests FS-independent
+- Live catalog assertions, retired-model warning, v2dev env fallback
+- Discover managed registry recursively, scope provider reads to a location
+
+### Documentation
+- Capture location-scoped provider/model and env fallback lessons
+
+### Changed
+- Delete V1 buildProbeScript, probeModel uses V2 verification script
+- Remove V1 agent-model health verification path
+- Share managed-registry discovery via agent-model-types helpers
+- Make remaining test scripts executable
+- Make test-v2-admin-integration.sh executable
+
 ## [2.0.35] - 2026-12-05
 
 ### Fixed
@@ -2696,7 +2715,7 @@
 
 ## Format
 
-[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.35...HEAD
+[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.36...HEAD
 [0.3.0]: https://github.com/tryweb/ai-engkit/releases/tag/v0.3.0
 [0.3.3]: https://github.com/tryweb/ai-engkit/compare/v0.3.0...v0.3.3
 [0.5.0]: https://github.com/tryweb/ai-engkit/compare/v0.3.3...v0.5.0
@@ -2911,3 +2930,4 @@
 [2.0.33]: https://github.com/tryweb/ai-engkit/compare/v2.0.32...v2.0.33
 [2.0.34]: https://github.com/tryweb/ai-engkit/compare/v2.0.33...v2.0.34
 [2.0.35]: https://github.com/tryweb/ai-engkit/compare/v2.0.34...v2.0.35
+[2.0.36]: https://github.com/tryweb/ai-engkit/compare/v2.0.35...v2.0.36
