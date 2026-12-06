@@ -315,7 +315,7 @@ export function createAgentModelsRoutes(deps: AgentModelsDeps): Hono {
     if (job.done === null) {
       return c.json({ jobId: job.id, status: job.status, agents: job.agents, startedAt: job.startedAt });
     }
-    return c.json({ jobId: job.id, status: job.status, agents: job.agents, startedAt: job.startedAt, results: job.done.results, finishedAt: job.done.finishedAt, error: job.error });
+    return c.json({ jobId: job.id, status: job.status, agents: job.agents, startedAt: job.startedAt, done: { results: job.done.results, finishedAt: job.done.finishedAt }, results: job.done.results, finishedAt: job.done.finishedAt, error: job.error });
   });
 
   agentModels.put("/api/agent-models/:agent", async (c) => {
