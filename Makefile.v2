@@ -5,7 +5,26 @@
 # docker compose defaults: a bare `docker compose up -d` fails with
 # "no configuration file provided", or worse, silently misconfigures when a
 # stray standard-named compose file is present. Always run make from THIS dir.
-COMPOSE := docker compose --env-file .env.v2 -f docker-compose.v2.yml
+#
+# Overlay mode: when AI_ENGKIT_COMPOSE_OVERLAY is set in .env.v2 AND a staged
+# base exists (created by ./upgrade-v2.sh), operate on base+overlay — the same
+# effective configuration the upgrade script uses. A set-but-unstaged overlay
+# falls back to base-only with a warning; validation itself lives in
+# upgrade-v2.sh (allowlist, path confinement, Admin mount checks).
+# Literal close-paren for the $(shell) block below: make ends a function call
+# at the first unbalanced ), so case arms cannot contain a raw ).
+CP := )
+COMPOSE := $(shell \
+  ref=$$(grep -E '^AI_ENGKIT_COMPOSE_OVERLAY=' .env.v2 2>/dev/null | tail -1 | cut -d= -f2-); \
+  if [ -z "$$ref" ]; then echo "docker compose --env-file .env.v2 -f docker-compose.v2.yml"; \
+  elif [ ! -s admin-data-v2/upgrade-base.yml ]; then echo "docker compose --env-file .env.v2 -f docker-compose.v2.yml"; \
+  else \
+    case "$$ref" in /opt/ai-engkit/extensions/*$(CP) f="./extensions/$${ref#/opt/ai-engkit/extensions/}";; /*$(CP) f="$$ref";; *$(CP) f="./extensions/$$ref";; esac; \
+    echo "docker compose --env-file .env.v2 --project-directory $(CURDIR) -f ./admin-data-v2/upgrade-base.yml -f $$f"; \
+  fi)
+ifeq (,$(findstring --project-directory,$(COMPOSE)))
+$(if $(shell grep -E '^AI_ENGKIT_COMPOSE_OVERLAY=' .env.v2 2>/dev/null | tail -1 | cut -d= -f2-),$(warning AI_ENGKIT_COMPOSE_OVERLAY is set but admin-data-v2/upgrade-base.yml is empty or missing; run ./upgrade-v2.sh first — using base only))
+endif
 
 .PHONY: help up down ps logs restart pull status shell upgrade rollback backup-list
 help: ## Show this table

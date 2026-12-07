@@ -102,6 +102,22 @@ One-click rollback to any backup (snapshots the current, possibly broken state f
 ./upgrade-v2.sh --rollback backup_v2_20261201_000000
 ```
 
+### Domain overlay (optional)
+
+One local overlay extending only the `ai-dev` service (environment, networks,
+named volumes, labels, healthcheck) from `./extensions/`:
+
+```bash
+echo "AI_ENGKIT_COMPOSE_OVERLAY=ep-design.yml" >> .env.v2
+./upgrade-v2.sh   # validates, stages, and switches to base+overlay
+```
+
+The upgrade validates the overlay against the same allowlist as the Admin
+(no image/ports/socket changes, no bind mounts, no extra services) and refuses
+before changing anything on any failure — there is no silent base-only
+fallback. `make up`/`make ps` track the overlay automatically once staged.
+See [Domain Compose Overlay](./docs/DOMAIN_COMPOSE_OVERLAY.md).
+
 ## Host maintenance
 
 The install directory ships a `Makefile` that wraps the non-standard Compose file names — use it instead of bare `docker compose` commands, which fail with `no configuration file provided` (or silently miss `.env.v2`):

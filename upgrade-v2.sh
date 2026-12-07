@@ -23,6 +23,57 @@ BACKUP_PREFIX="backup_v2_"
 SELF_NAME="upgrade-v2.sh"
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 
+# --- Domain overlay state (set by detect_overlay_configuration) ---
+# Mirrors the Admin resolver (src/admin/lib/compose-overlay.ts) and V1's
+# upgrade.sh: exactly one overlay, extending ONLY the ai-dev service with
+# environment/networks/volumes/labels/healthcheck. No image/ports/socket
+# changes, no bind mounts, no extra services.
+OVERLAY_ACTIVE=0
+OVERLAY_REF=""
+OVERLAY_HOST=""
+OVERLAY_STAGING_BASE=""
+OVERLAY_VALIDATION_ERROR=""
+# Empty for base-only installs so dc() stays explicit; set to
+# `--env-file <env> --project-directory <install> -f <staged base> -f <overlay>`
+# for overlay runs.
+COMPOSE_ARGS=()
+
+# Single-overlay allowlist policy, mirrored from the Admin resolver. Named
+# volumes are allowed; every bind mount is rejected, with the Docker socket
+# keeping its own explicit message. Emits "ok" on success or a sanitized reason
+# (never overlay values) on rejection.
+OVERLAY_ALLOWLIST_JQ='
+  if (type != "object") then "overlay config is not an object"
+  else
+    (["name","services","networks","volumes"]) as $top
+    | (keys_unsorted - $top) as $bad
+    | if ($bad | length) > 0 then "unsupported top-level key: \($bad[0])"
+      elif ([.networks, .volumes] | map(select(. != null and (type != "object"))) | length) > 0 then "overlay network/volume declarations must be mappings"
+      elif ((.services | type) != "object") then "overlay must declare a services mapping"
+      else
+        (.services | keys_unsorted) as $names
+        | ($names - ["ai-dev"]) as $foreign
+        | if ($foreign | length) > 0 then "overlay must not define service: \($foreign[0])"
+          elif (($names | index("ai-dev")) == null) then "overlay must define the ai-dev service"
+          elif ((.services["ai-dev"] | type) != "object") then "overlay ai-dev service must be a mapping"
+          else
+            ([.services["ai-dev"] | to_entries[] | . as $e
+              | if (["environment","networks","volumes","labels","healthcheck"] | index($e.key)) then empty
+                elif (($e.key == "command" or $e.key == "entrypoint") and ($e.value == null)) then empty
+                else "unsupported ai-dev field: \($e.key)"
+                end] | .[0] // "") as $svc
+            | if $svc != "" then $svc
+              elif ([.services["ai-dev"].volumes[]? | select((type == "object") and (.type == "bind") and ((.source | type) == "string") and (.source | endswith("/docker.sock")))] | length) > 0
+                then "overlay must not mount the Docker socket"
+              elif ([.services["ai-dev"].volumes[]? | select((type == "object") and (.type == "bind"))] | length) > 0
+                then "overlay must not bind-mount host paths"
+              else "ok"
+              end
+          end
+      end
+  end
+'
+
 if [ -t 1 ]; then
     RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
     CYAN='\033[0;36m'; BOLD='\033[1m'; NC='\033[0m'
@@ -54,8 +105,15 @@ download() {
 
 # V2 Compose invocations always pin the compose file and env file explicitly:
 # `docker compose` defaults to docker-compose.yml/.env, neither of which the V2
-# line uses.
-dc() { docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"; }
+# line uses. In overlay mode COMPOSE_ARGS carries the staged base + overlay
+# instead of the static files below.
+dc() {
+    if [ "${#COMPOSE_ARGS[@]}" -gt 0 ]; then
+        docker compose "${COMPOSE_ARGS[@]}" "$@"
+    else
+        docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"
+    fi
+}
 
 # --- DooD contract -----------------------------------------------------------
 # The V2 production stack keeps file-level host bind mounts that the Admin UI
@@ -167,6 +225,154 @@ guard_line() {
     verify_bind_sources "$require_exist"
 }
 
+# --- Domain overlay: detect, resolve, validate, stage, switch ---
+# Mirrors V1's upgrade.sh host flow and the Admin resolver
+# (src/admin/lib/compose-overlay.ts). Detects AI_ENGKIT_COMPOSE_OVERLAY in
+# $ENV_FILE; refuse-before-change on every failure (bad ref, missing jq,
+# unparseable overlay, allowlist violation, unrenderable merge, missing
+# Admin mounts in the target base).
+
+detect_overlay_configuration() {
+    OVERLAY_ACTIVE=0
+    OVERLAY_REF=""
+    [ -f "$ENV_FILE" ] || return 0
+    local line value
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line#"${line%%[![:space:]]*}"}"
+        case "$line" in
+            AI_ENGKIT_COMPOSE_OVERLAY=*) value="${line#AI_ENGKIT_COMPOSE_OVERLAY=}" ;;
+            "export "*AI_ENGKIT_COMPOSE_OVERLAY=*)
+                value="${line#export }"
+                value="${value#AI_ENGKIT_COMPOSE_OVERLAY=}"
+                ;;
+            *) continue ;;
+        esac
+        case "$value" in
+            \"*\") value="${value#\"}"; value="${value%\"}" ;;
+            \'*\') value="${value#\'}"; value="${value%\'}" ;;
+        esac
+        value="${value#"${value%%[![:space:]]*}"}"
+        value="${value%"${value##*[![:space:]]}"}"
+        if [ -n "$value" ]; then
+            OVERLAY_ACTIVE=1
+            OVERLAY_REF="$value"
+        fi
+    done < "$ENV_FILE"
+}
+
+require_jq_for_overlay() {
+    [ "$OVERLAY_ACTIVE" = "1" ] || return 0
+    if ! command -v jq >/dev/null 2>&1; then
+        fail "jq is required to validate the domain Compose overlay declared by AI_ENGKIT_COMPOSE_OVERLAY.
+   Install jq on the host (for example: apt-get install jq) and re-run upgrade-v2.sh.
+   No files were changed."
+    fi
+}
+
+canonicalize_path() {
+    local path="$1"
+    if command -v realpath >/dev/null 2>&1; then
+        realpath "$path" 2>/dev/null && return 0
+    fi
+    if readlink -f "$path" >/dev/null 2>&1; then
+        readlink -f "$path" && return 0
+    fi
+    local dir base dir_real
+    dir="$(dirname "$path")"
+    base="$(basename "$path")"
+    dir_real="$(cd "$dir" 2>/dev/null && pwd -P)" || return 1
+    printf '%s/%s\n' "$dir_real" "$base"
+}
+
+overlay_resolve_host_path() {
+    local ref="$OVERLAY_REF" candidate
+    case "$ref" in
+        /opt/ai-engkit/extensions/*) candidate="./extensions/${ref#/opt/ai-engkit/extensions/}" ;;
+        /*) fail "AI_ENGKIT_COMPOSE_OVERLAY must resolve beneath ./extensions (got ${ref})" ;;
+        *) candidate="./extensions/${ref}" ;;
+    esac
+
+    [ -d "./extensions" ] || fail "./extensions is missing; create it and place the overlay before upgrading"
+
+    local canonical extensions_real
+    canonical="$(canonicalize_path "$candidate")" \
+        || fail "AI_ENGKIT_COMPOSE_OVERLAY could not be resolved (got ${ref})"
+    extensions_real="$(canonicalize_path "./extensions")" \
+        || fail "./extensions could not be resolved"
+
+    case "$canonical" in
+        "${extensions_real}"/*) : ;;
+        *) fail "AI_ENGKIT_COMPOSE_OVERLAY must resolve beneath ./extensions (got ${ref})" ;;
+    esac
+
+    [ -f "$canonical" ] || fail "AI_ENGKIT_COMPOSE_OVERLAY is not a regular file: ${ref}"
+    [ -r "$canonical" ] || fail "AI_ENGKIT_COMPOSE_OVERLAY is not readable: ${ref}"
+    OVERLAY_HOST="$canonical"
+}
+
+overlay_assert_allowlist() {
+    local json="$1" result
+    result="$(printf '%s' "$json" | jq -r "$OVERLAY_ALLOWLIST_JQ" 2>/dev/null)" || result=""
+    if [ "$result" != "ok" ]; then
+        OVERLAY_VALIDATION_ERROR="${result:-overlay config could not be parsed}"
+        return 1
+    fi
+    return 0
+}
+
+overlay_staging_fail() {
+    [ -n "$OVERLAY_STAGING_BASE" ] && rm -f "$OVERLAY_STAGING_BASE"
+    fail "$1"
+}
+
+overlay_download_staging() {
+    header "4. Staging Overlay-Aware Upgrade"
+
+    mkdir -p "./$ADMIN_DATA_DIR"
+    OVERLAY_STAGING_BASE="./${ADMIN_DATA_DIR}/upgrade-base.yml.staging"
+    echo "  Downloading upstream base to ${OVERLAY_STAGING_BASE}..."
+    if ! download "$REPO_URL/$COMPOSE_FILE" "$OVERLAY_STAGING_BASE" || [ ! -s "$OVERLAY_STAGING_BASE" ]; then
+        overlay_staging_fail "Failed to download $COMPOSE_FILE, please check network connection"
+    fi
+
+    local project_dir
+    project_dir="$(pwd)"
+
+    echo "  Validating overlay-only configuration..."
+    local overlay_json
+    if ! overlay_json="$(docker compose --project-directory "$project_dir" -f "$OVERLAY_HOST" config --no-consistency --format json 2>/dev/null)"; then
+        overlay_staging_fail "Overlay validation failed: docker compose could not render ${OVERLAY_REF}"
+    fi
+    if ! overlay_assert_allowlist "$overlay_json"; then
+        overlay_staging_fail "Overlay validation failed: ${OVERLAY_VALIDATION_ERROR}"
+    fi
+
+    echo "  Validating effective base+overlay configuration..."
+    local merged_json
+    if ! merged_json="$(docker compose --project-directory "$project_dir" -f "$OVERLAY_STAGING_BASE" -f "$OVERLAY_HOST" config --format json 2>/dev/null)"; then
+        overlay_staging_fail "Effective base+overlay validation failed: docker compose could not render the merged configuration"
+    fi
+    printf '%s' "$merged_json" | jq -e '.services["ai-dev"] != null' >/dev/null 2>&1 \
+        || overlay_staging_fail "Effective base+overlay configuration has no ai-dev service"
+
+    # The new base must carry the Admin mounts that make the overlay visible to
+    # a future Admin-managed upgrade; otherwise this bootstrap would not stick.
+    printf '%s' "$merged_json" | jq -e '[.services["ai-admin"].volumes[]?.target] | index("/opt/ai-engkit/extensions") != null' >/dev/null 2>&1 \
+        || overlay_staging_fail "Target base is missing the ai-admin ./extensions mount required for overlay-aware upgrades"
+    printf '%s' "$merged_json" | jq -e '[.services["ai-admin"].volumes[]?.target] | index("/opt/ai-engkit/compose-upgrade-base.yml") != null' >/dev/null 2>&1 \
+        || overlay_staging_fail "Target base is missing the ai-admin ./admin-data-v2/upgrade-base.yml mount required for overlay-aware upgrades"
+
+    ok "Overlay ${OVERLAY_REF} validated and target base mounts verified"
+}
+
+overlay_switch_base() {
+    mv "$OVERLAY_STAGING_BASE" "./${ADMIN_DATA_DIR}/upgrade-base.yml"
+    chmod 600 "./${ADMIN_DATA_DIR}/upgrade-base.yml"
+    chown 1000:1000 "./${ADMIN_DATA_DIR}/upgrade-base.yml" 2>/dev/null || true
+    COMPOSE_ARGS=(--env-file "$ENV_FILE" --project-directory "$(pwd)" -f "./${ADMIN_DATA_DIR}/upgrade-base.yml" -f "$OVERLAY_HOST")
+    ok "Effective base switched to ./${ADMIN_DATA_DIR}/upgrade-base.yml + ${OVERLAY_REF}"
+}
+
 backup_files() {
     header "4. Backing Up Configuration"
     local backup_dir="${BACKUP_PREFIX}${TIMESTAMP}"
@@ -182,6 +388,19 @@ backup_files() {
     if [ -s "./${ADMIN_DATA_DIR}/upgrade-base.yml" ]; then
         cp "./${ADMIN_DATA_DIR}/upgrade-base.yml" "${backup_dir}/compose-upgrade-base.yml"; chmod 600 "${backup_dir}/compose-upgrade-base.yml"
         ok "compose-upgrade-base.yml backed up"
+    fi
+    if [ "$OVERLAY_ACTIVE" = "1" ]; then
+        if [ -n "$OVERLAY_HOST" ] && [ -f "$OVERLAY_HOST" ]; then
+            local overlay_dir="${backup_dir}/overlay" overlay_name
+            overlay_name="$(basename "$OVERLAY_HOST")"
+            mkdir -p "$overlay_dir"
+            chmod 700 "$overlay_dir"
+            cp "$OVERLAY_HOST" "${overlay_dir}/${overlay_name}"
+            chmod 600 "${overlay_dir}/${overlay_name}"
+            printf '%s\n%s\n' "$OVERLAY_REF" "$OVERLAY_HOST" > "${backup_dir}/overlay-reference.txt"
+            chmod 600 "${backup_dir}/overlay-reference.txt"
+            ok "overlay ${OVERLAY_REF} → ${backup_dir}/overlay/"
+        fi
     fi
     local dev_ref
     dev_ref=$(dc ps -q ai-dev 2>/dev/null | head -1 || true)
@@ -244,10 +463,21 @@ wait_healthy() {
 
 apply() {
     header "7. Pulling and Recreating"
-    echo "  docker compose --env-file $ENV_FILE -f $COMPOSE_FILE pull"
+    if [ "$OVERLAY_ACTIVE" = "1" ]; then
+        echo "  docker compose (base + ${OVERLAY_REF}) pull"
+    else
+        echo "  docker compose --env-file $ENV_FILE -f $COMPOSE_FILE pull"
+    fi
     dc pull || fail "docker compose pull failed"
-    echo "  docker compose ... up -d --force-recreate"
-    dc up -d --force-recreate || fail "Container startup failed; check 'docker compose ps'"
+    if [ "$OVERLAY_ACTIVE" = "1" ]; then
+        # Service-scoped recreate: the overlay may only extend ai-dev, so only
+        # ai-admin + ai-dev are recreated (never start extra services).
+        echo "  docker compose (base + ${OVERLAY_REF}) up -d --force-recreate ai-admin ai-dev"
+        dc up -d --force-recreate ai-admin ai-dev || fail "Container startup failed; check 'docker compose ps'"
+    else
+        echo "  docker compose ... up -d --force-recreate"
+        dc up -d --force-recreate || fail "Container startup failed; check 'docker compose ps'"
+    fi
 
     wait_healthy
 }
@@ -266,10 +496,27 @@ rollback() {
     fi
     [ -d "$backup_dir" ] || fail "Backup directory not found: $backup_dir"
 
-    # Snapshot current state before touching anything.
+    # Snapshot current state before touching anything (best-effort overlay
+    # awareness: a broken overlay ref must not block the rollback itself).
+    detect_overlay_configuration
+    if [ "$OVERLAY_ACTIVE" = "1" ]; then
+        # Probe in a subshell: overlay_resolve_host_path exits the script on
+        # failure, which must not block the rollback itself.
+        if (overlay_resolve_host_path) 2>/dev/null; then
+            overlay_resolve_host_path 2>/dev/null
+        else
+            info "Current overlay ref did not resolve; snapshotting base files only"
+            OVERLAY_ACTIVE=0
+            OVERLAY_REF=""
+        fi
+    fi
     local snap
     snap=$(backup_files | tail -1)
     info "Pre-rollback snapshot: $snap"
+    # The backup being restored determines the overlay state from here on.
+    OVERLAY_ACTIVE=0
+    OVERLAY_REF=""
+    OVERLAY_HOST=""
 
     local restored=0
     if [ -f "${backup_dir}/${COMPOSE_FILE}" ]; then
@@ -292,11 +539,40 @@ rollback() {
         ok "compose-upgrade-base.yml → ./${ADMIN_DATA_DIR}/upgrade-base.yml"
         restored=$((restored + 1))
     fi
+    # Overlay installs: restore the overlay file to its recorded host path so
+    # the effective base+overlay configuration comes back as a whole.
+    if [ -f "${backup_dir}/overlay-reference.txt" ]; then
+        local ref_path host_path overlay_name
+        ref_path="$(sed -n '1p' "${backup_dir}/overlay-reference.txt")"
+        host_path="$(sed -n '2p' "${backup_dir}/overlay-reference.txt")"
+        overlay_name="$(basename "$host_path")"
+        if [ -f "${backup_dir}/overlay/${overlay_name}" ] && [ -n "$host_path" ]; then
+            mkdir -p "$(dirname "$host_path")"
+            cp "${backup_dir}/overlay/${overlay_name}" "$host_path"
+            chmod 600 "$host_path"
+            ok "overlay ${ref_path} → ${host_path}"
+            restored=$((restored + 1))
+            OVERLAY_ACTIVE=1
+            OVERLAY_REF="$ref_path"
+            OVERLAY_HOST="$host_path"
+        else
+            warn "Backup references overlay ${ref_path} but the file is missing; restoring base only"
+        fi
+    fi
     [ "$restored" -gt 0 ] || fail "Backup $backup_dir holds nothing restorable"
     verify_bind_sources 1
 
+    if [ "$OVERLAY_ACTIVE" = "1" ]; then
+        COMPOSE_ARGS=(--env-file "$ENV_FILE" --project-directory "$(pwd)" -f "./${ADMIN_DATA_DIR}/upgrade-base.yml" -f "$OVERLAY_HOST")
+        info "Recreating with base + overlay ${OVERLAY_REF}"
+    fi
+
     header "5. Recreating Services From Backup"
-    dc up -d --force-recreate || fail "Container startup failed; pre-rollback state is preserved in $snap"
+    if [ "$OVERLAY_ACTIVE" = "1" ]; then
+        dc up -d --force-recreate ai-admin ai-dev || fail "Container startup failed; pre-rollback state is preserved in $snap"
+    else
+        dc up -d --force-recreate || fail "Container startup failed; pre-rollback state is preserved in $snap"
+    fi
     wait_healthy
 
     # Best-effort OpenChamber settings restore (read at container startup, so
@@ -356,7 +632,9 @@ main() {
             echo "Usage: $SELF_NAME [--rollback [backup-dir]]"
             echo
             echo "  (no args)            backup, update $COMPOSE_FILE, merge $ENV_FILE, recreate"
-            echo "  --rollback [dir]     restore compose/env/upgrade-base (+settings) from"
+            echo "                       (overlay run when AI_ENGKIT_COMPOSE_OVERLAY is set:"
+            echo "                       validate -> stage -> switch base -> recreate base+overlay)"
+            echo "  --rollback [dir]     restore compose/env/upgrade-base (+overlay, +settings) from"
             echo "                       backup dir (default: latest ${BACKUP_PREFIX}*), recreate."
             echo "                       Snapshots current state first; never destroys evidence."
             return 0
@@ -374,24 +652,45 @@ main() {
     esac
     echo -e "${BOLD}AI-EngKit — V2 line upgrade${NC}"
     require_host
+    detect_overlay_configuration
+    require_jq_for_overlay
     self_update "$@"
     check_system
     check_docker
     guard_line
+    if [ "$OVERLAY_ACTIVE" = "1" ]; then
+        info "Domain overlay configured: ${OVERLAY_REF}"
+        overlay_resolve_host_path
+    fi
     local backup_dir
     backup_dir=$(backup_files | tail -1)
-    update_compose
-    merge_env
-    apply
+    if [ "$OVERLAY_ACTIVE" = "1" ]; then
+        overlay_download_staging
+        merge_env
+        overlay_switch_base
+        apply
+    else
+        update_compose
+        merge_env
+        apply
+    fi
     retention "$backup_dir"
 
     header "Upgrade complete"
     echo -e "  Backup directory: ${BOLD}${backup_dir}${NC}"
     echo
-    echo -e "  ${BOLD}Rollback:${NC} $0 --rollback ${backup_dir}  (or manually:)"
-    echo "     cp ${backup_dir}/${COMPOSE_FILE} ${COMPOSE_FILE}"
-    echo "     cp ${backup_dir}/${ENV_FILE} ${ENV_FILE}"
-    echo "     docker compose --env-file ${ENV_FILE} -f ${COMPOSE_FILE} up -d --force-recreate"
+    if [ "$OVERLAY_ACTIVE" = "1" ]; then
+        echo -e "  ${BOLD}Rollback:${NC} $0 --rollback ${backup_dir}  (or manually:)"
+        echo "     cp ${backup_dir}/compose-upgrade-base.yml ./${ADMIN_DATA_DIR}/upgrade-base.yml"
+        echo "     cp ${backup_dir}/${ENV_FILE} ${ENV_FILE}"
+        echo "     cp -r ${backup_dir}/overlay/* ./extensions/"
+        echo "     docker compose --env-file ${ENV_FILE} --project-directory \"\$(pwd)\" -f ./${ADMIN_DATA_DIR}/upgrade-base.yml -f <overlay> up -d"
+    else
+        echo -e "  ${BOLD}Rollback:${NC} $0 --rollback ${backup_dir}  (or manually:)"
+        echo "     cp ${backup_dir}/${COMPOSE_FILE} ${COMPOSE_FILE}"
+        echo "     cp ${backup_dir}/${ENV_FILE} ${ENV_FILE}"
+        echo "     docker compose --env-file ${ENV_FILE} -f ${COMPOSE_FILE} up -d --force-recreate"
+    fi
     echo
     info "The V2 line shares no state with V1; a V1↔V2 switch needs fresh volumes."
 }

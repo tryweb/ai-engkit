@@ -1,9 +1,9 @@
 # Domain Compose Overlay
 
-> **V1 line only.** This document describes the `main`-branch overlay mechanism
-> (`AI_ENGKIT_COMPOSE_OVERLAY`, `admin-data/upgrade-base.yml`). The V2 line
-> (`v2` branch) does not support domain overlays: `upgrade-v2.sh` has no
-> overlay logic. V1 reference: [main branch docs](https://github.com/tryweb/ai-engkit/blob/main/docs/DOMAIN_COMPOSE_OVERLAY.md).
+> V2 line: fully supported (`upgrade-v2.sh`, Admin upgrade/restart paths, and
+> host `Makefile`). Concrete paths below are the V2 ones (`.env.v2`,
+> `docker-compose.v2.yml`, `admin-data-v2/`, `backup_v2_*`).
+> V1 reference: [main branch docs](https://github.com/tryweb/ai-engkit/blob/main/docs/DOMAIN_COMPOSE_OVERLAY.md).
 
 AI-EngKit owns the upstream base Compose file. A domain deployment can own
 **exactly one** local overlay that extends the `ai-dev` service so domain
@@ -23,7 +23,8 @@ only keeps `ai-dev` attached to the overlay's declared networks/volumes.
 
 ## Configuration
 
-Set one value in the installation `.env`:
+Set one value in the installation `.env.v2` (mirrored into upgrades; the Admin
+resolver reads the same key):
 
 ```dotenv
 # Relative to /opt/ai-engkit/extensions/, or an absolute path beneath it.
@@ -41,10 +42,10 @@ URL: the value is operator-controlled only.
 | Host path | Admin container path | Mode |
 |---|---|---|
 | `./extensions/` | `/opt/ai-engkit/extensions/` | read-only |
-| `./admin-data/upgrade-base.yml` | `/opt/ai-engkit/compose-upgrade-base.yml` | read-write |
-| `./docker-compose.yml` | `/opt/ai-engkit/compose.yml` | read-write (base-only installs) |
+| `./admin-data-v2/upgrade-base.yml` | `/opt/ai-engkit/compose-upgrade-base.yml` | read-write |
+| `./docker-compose.v2.yml` | `/opt/ai-engkit/compose.yml` | read-write (base-only installs) |
 
-`install.sh` and `upgrade.sh` create both host paths before Compose starts; a
+`install-v2.sh` and `upgrade-v2.sh` create both host paths before Compose starts; a
 missing bind-mount source for a file is otherwise auto-created as a directory by
 Docker. Every overlay-aware Compose invocation also passes
 `--project-directory /opt/ai-engkit` so relative host paths keep the
@@ -153,30 +154,32 @@ behavior.
 
 ## Backups and rollback
 
-Each Admin upgrade backup (`backups/pre-<timestamp>/`) is mode `0700`; sensitive
-files (`.env`, provider keys, OpenChamber settings, overlay content, staged base)
+Each Admin upgrade backup (`backup_v2_<timestamp>/`) is mode `0700`; sensitive
+files (`.env.v2`, provider keys, OpenChamber settings, overlay content, staged base)
 are mode `0600`. The backup records the prior staged base and an
 `overlay/` copy plus `overlay-reference.txt` so the effective configuration can
-be reconstructed. No `.env` value or overlay content is written to upgrade logs.
+be reconstructed. No `.env.v2` value or overlay content is written to upgrade logs.
 
-If recreate or health verification fails, AI-EngKit restores the prior `.env`,
+If recreate or health verification fails, AI-EngKit restores the prior `.env.v2`,
 active base, and staged base, then re-runs the previous base-plus-overlay
 configuration. An incomplete rollback is reported inline in the upgrade result.
+Host-side, `./upgrade-v2.sh --rollback [backup-dir]` restores the same set
+(overlay file included) and snapshots the broken state first.
 
 ## Host upgrade
 
-The host `upgrade.sh` path is overlay-aware so an existing overlay installation
-can bootstrap the overlay-capable `ai-admin` image without a manual migration.
+The host `upgrade-v2.sh` path is overlay-aware so an existing overlay installation
+can bootstrap new bases without a manual migration.
 When `AI_ENGKIT_COMPOSE_OVERLAY` is set it:
 
 - requires `jq` on the host;
 - resolves the overlay beneath `./extensions` under the same single-overlay policy;
-- downloads the target upstream base to `./admin-data/upgrade-base.yml.staging`;
+- downloads the target upstream base to `./admin-data-v2/upgrade-base.yml.staging`;
 - validates the overlay-only normalized JSON and the merged base-plus-overlay
   configuration, and requires `ai-dev`;
 - verifies the target base exposes the `./extensions` and
-  `./admin-data/upgrade-base.yml` Admin mounts;
-- backs up the current staged base, overlay content, `.env`, and settings;
+  `./admin-data-v2/upgrade-base.yml` Admin mounts;
+- backs up the current staged base, overlay content, `.env.v2`, and settings;
 - atomically replaces the staged base and recreates `ai-admin` and `ai-dev`
   with `--project-directory <install root> -f <staged base> -f <overlay>`.
 
@@ -185,7 +188,7 @@ required mounts) exits before the active base is replaced. There is no silent
 base-only fallback. Installations without an overlay keep the existing
 single-file flow unchanged.
 
-## V1 limits
+## Limits
 
 - One overlay only; no ordering or conflict resolution across multiple overlays.
 - No overlay editor, no automatic conflict resolution, no migration of

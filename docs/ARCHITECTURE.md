@@ -10,7 +10,7 @@ This document explains the AI-EngKit **V2 line** system architecture, the relati
 - [Service Architecture](#service-architecture)
 - [Port Coexistence](#port-coexistence)
 - [ai-admin Dashboard](#ai-admin-dashboard)
-- [Domain Compose Overlay (V1-only)](#domain-compose-overlay-v1-only)
+- [Domain Compose Overlay](#domain-compose-overlay)
 - [Admin Agent (center connection)](#admin-agent-center-connection)
 - [Container Architecture](#container-architecture)
 - [Data Flow](#data-flow)
@@ -153,7 +153,7 @@ graph TB
     AIADMIN -->|"read/write"| ENV_FILE["/opt/ai-engkit/.env.v2"]
     AIADMIN -->|"read/write"| COMPOSE_FILE["/opt/ai-engkit/compose.yml"]
     AIADMIN -->|"stage"| STAGED_BASE["/opt/ai-engkit/compose-upgrade-base.yml"]
-    AIADMIN -->|"read-only"| OVERLAY["/opt/ai-engkit/extensions/ (V1-only)"]
+    AIADMIN -->|"read-only"| OVERLAY["/opt/ai-engkit/extensions/"]
     AIADMIN -->|"backup/restore"| BACKUPS["/opt/ai-engkit/backups/"]
 
     style AIADMIN fill:#e8f5e9
@@ -285,15 +285,17 @@ The Admin **LSP Servers** page (`views/lsp.tsx`, mounted under the auth guard at
 
 ---
 
-## Domain Compose Overlay (V1-only)
+## Domain Compose Overlay
 
-> **V1-only — not available on the V2 line.** `upgrade-v2.sh` has **no overlay logic**: it backs up and recreates exactly `docker-compose.v2.yml` + `.env.v2` (+ `admin-data-v2/upgrade-base.yml` and OpenChamber settings). There is no `AI_ENGKIT_COMPOSE_OVERLAY` support in the V2 host upgrade path, and no overlay editor or UI warning flow.
+> Supported on the V2 line. `upgrade-v2.sh` detects `AI_ENGKIT_COMPOSE_OVERLAY`,
+> validates the overlay (same allowlist as the Admin resolver), stages the upstream
+> base to `admin-data-v2/upgrade-base.yml`, and recreates with base+overlay —
+> refusing before any change on any failure. `./upgrade-v2.sh --rollback` restores
+> the overlay file and staged base together. There is no overlay editor or UI warning flow.
 >
-> The section below describes the V1 (`main` branch) mechanism for reference. For the full contract see [Domain Compose Overlay](./DOMAIN_COMPOSE_OVERLAY.md) and the `main` branch docs.
->
-> Implementation note: the V2 `src/admin` codebase still ships the `compose-overlay` resolution helpers (used by the ai-admin restart/status paths), but nothing on the V2 host path stages, validates, or merges an overlay — do not rely on overlay behavior on V2.
+> For the full contract see [Domain Compose Overlay](./DOMAIN_COMPOSE_OVERLAY.md).
 
-The (V1) Admin sidecar keeps the upstream Compose file as the Admin-owned base and optionally applies one domain-owned overlay configured by `AI_ENGKIT_COMPOSE_OVERLAY`. The overlay is resolved beneath `/opt/ai-engkit/extensions/`, validated on its own and again after merging with the staged base, then used for Admin upgrade, ai-dev restart, database maintenance, and other Admin-managed ai-dev recreates. With no overlay, these paths use the historical single-file Compose flow.
+The Admin sidecar keeps the upstream Compose file as the Admin-owned base and optionally applies one domain-owned overlay configured by `AI_ENGKIT_COMPOSE_OVERLAY`. The overlay is resolved beneath `/opt/ai-engkit/extensions/`, validated on its own and again after merging with the staged base, then used for Admin upgrade, ai-dev restart, database maintenance, and other Admin-managed ai-dev recreates. With no overlay, these paths use the historical single-file Compose flow.
 
 Only `ai-dev` integration fields are allowed: environment, named volumes, labels, and healthcheck. The overlay cannot change the image, container identity, ports, privilege/security settings, Docker socket mounts, Admin service, or domain worker lifecycle. The Admin API reports overlay status.
 
