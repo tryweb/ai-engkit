@@ -119,6 +119,8 @@ check_docker() {
     docker info &>/dev/null || fail "Cannot connect to Docker daemon"
     command -v curl &>/dev/null || command -v wget &>/dev/null || fail "Missing curl or wget"
     ok "Docker + Compose + daemon ready"
+    command -v jq >/dev/null 2>&1 \
+        || warn "jq is not installed; overlay upgrades (AI_ENGKIT_COMPOSE_OVERLAY) will require it (Alpine: apk add jq, Debian/Ubuntu: apt-get install -y jq)"
 }
 
 fetch_assets() {
