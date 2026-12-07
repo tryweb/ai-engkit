@@ -141,6 +141,15 @@ fetch_assets() {
     download "$REPO_URL/upgrade-v2.sh" upgrade-v2.sh || fail "Failed to download upgrade-v2.sh"
     chmod +x upgrade-v2.sh
     ok "upgrade-v2.sh ready (run ./upgrade-v2.sh later to upgrade or roll back)"
+    if [ ! -f "Makefile" ]; then
+        if download "$REPO_URL/Makefile.v2" Makefile; then
+            ok "Makefile ready (run make for host maintenance)"
+        else
+            warn "Failed to download Makefile.v2; host maintenance still works via ./upgrade-v2.sh"
+        fi
+    else
+        ok "Makefile already exists"
+    fi
 }
 
 prompt_passwords() {

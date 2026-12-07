@@ -1,0 +1,36 @@
+# ai-engkit V2 host maintenance entry point.
+# Installed as ./Makefile by install-v2.sh (source: Makefile.v2 in the repo).
+# Every target wraps the explicit -f/--env-file flags (same as upgrade-v2.sh's
+# dc()), because the V2 file names (docker-compose.v2.yml, .env.v2) are NOT
+# docker compose defaults: a bare `docker compose up -d` fails with
+# "no configuration file provided", or worse, silently misconfigures when a
+# stray standard-named compose file is present. Always run make from THIS dir.
+COMPOSE := docker compose --env-file .env.v2 -f docker-compose.v2.yml
+
+.PHONY: help up down ps logs restart pull status shell upgrade rollback backup-list
+help: ## Show this table
+	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  make %-12s %s\n", $$1, $$2}'
+
+up: ## Start / recreate (re-reads .env.v2; use after editing it)
+	$(COMPOSE) up -d
+down: ## Stop services (volumes kept, no data loss)
+	$(COMPOSE) down
+ps: ## Container status
+	$(COMPOSE) ps
+logs: ## Follow logs, optionally SVC=ai-dev|ai-admin
+	$(COMPOSE) logs -f --tail=200 $(SVC)
+restart: ## Restart, optionally SVC=ai-dev|ai-admin
+	$(COMPOSE) restart $(SVC)
+pull: ## Pull latest v2 images (no recreate)
+	$(COMPOSE) pull
+status: ## Health overview (ports follow .env.v2 defaults 8002/8082)
+	@curl -sf -m 5 http://localhost:8002/ -o /dev/null && echo "chamber: OK" || echo "chamber: FAIL"
+	@curl -sf -m 5 http://localhost:8082/healthz || echo "admin: FAIL"
+shell: ## Open a shell in the ai-dev container
+	docker exec -it ai-engkit-v2 bash
+upgrade: ## Formal upgrade (backup -> update -> recreate)
+	./upgrade-v2.sh
+rollback: ## One-click rollback, optionally BACKUP=backup_v2_xxx
+	./upgrade-v2.sh --rollback $(BACKUP)
+backup-list: ## Existing backups
+	@ls -dt backup_v2_* 2>/dev/null || echo "no backups yet"
