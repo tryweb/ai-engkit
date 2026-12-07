@@ -20,6 +20,8 @@ ENV_EXAMPLE=".env.v2.example"
 PROJECT="v2"
 ADMIN_DATA_DIR="admin-data-v2"
 BACKUP_PREFIX="backup_v2_"
+# opencode.db lives on the opencode-data-v2 volume at this in-container path.
+OPENCODE_DB_PATH="/home/devuser/.local/share/opencode/opencode.db"
 SELF_NAME="upgrade-v2.sh"
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 
@@ -407,6 +409,21 @@ backup_files() {
     if [ -n "$dev_ref" ] && docker cp "${dev_ref}:/home/devuser/.config/openchamber/settings.json" "${backup_dir}/openchamber-settings.json" 2>/dev/null; then
         ok "OpenChamber settings backed up"
     fi
+    # Snapshot opencode.db with an online backup (WAL-safe): a raw cp of the
+    # live main file while opencode writes would be inconsistent, and a V2
+    # binary may migrate the schema in place — without this snapshot a
+    # rollback could boot an old binary on a migrated database.
+    local db_tmp="opencode.db.backup.${TIMESTAMP}"
+    if [ -n "$dev_ref" ] \
+        && docker exec "$dev_ref" test -f "$OPENCODE_DB_PATH" >/dev/null 2>&1 \
+        && docker exec "$dev_ref" sqlite3 "$OPENCODE_DB_PATH" ".backup '/tmp/${db_tmp}'" >/dev/null 2>&1 \
+        && docker cp "${dev_ref}:/tmp/${db_tmp}" "${backup_dir}/opencode.db" >/dev/null 2>&1; then
+        chmod 600 "${backup_dir}/opencode.db"
+        ok "opencode.db backed up (online snapshot)"
+    else
+        info "opencode.db snapshot skipped (ai-dev not running or sqlite3 unavailable)"
+    fi
+    docker exec "$dev_ref" rm -f "/tmp/${db_tmp}" >/dev/null 2>&1 || true
     echo "$backup_dir"
 }
 
@@ -567,6 +584,34 @@ rollback() {
         info "Recreating with base + overlay ${OVERLAY_REF}"
     fi
 
+    # Restore the database snapshot: the new image may have migrated the
+    # schema in place, and the restored (old) binary must boot the schema it
+    # understands. ai-dev is stopped so there is no writer; the helper
+    # container shares ai-dev's volumes, so no host bind mounts are needed.
+    # The file is swapped atomically (cp + mv) and stale WAL/SHM sidecars
+    # are removed so they can never shadow the restored main file.
+    if [ -f "${backup_dir}/opencode.db" ]; then
+        local rb_ref rb_vol rb_img
+        rb_ref=$(dc ps -q ai-dev 2>/dev/null | head -1 || true)
+        if [ -z "$rb_ref" ]; then
+            warn "ai-dev container not found; skipping opencode.db restore (volume data left untouched)"
+        else
+            dc stop ai-dev >/dev/null 2>&1 || true
+            rb_img=$(docker inspect -f '{{.Config.Image}}' "$rb_ref" 2>/dev/null || true)
+            rb_vol=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/home/devuser/.local/share/opencode"}}{{.Name}}{{end}}{{end}}' "$rb_ref" 2>/dev/null || true)
+            if [ -z "$rb_img" ] || [ -z "$rb_vol" ]; then
+                warn "opencode.db volume or image not resolvable; skipping db restore (volume data left untouched)"
+            elif docker run --rm --volumes-from "$rb_ref" -v "$(pwd)/${backup_dir}:/backup:ro" "$rb_img" \
+                sh -c 'cp /backup/opencode.db /home/devuser/.local/share/opencode/opencode.db.new && mv /home/devuser/.local/share/opencode/opencode.db.new /home/devuser/.local/share/opencode/opencode.db && rm -f /home/devuser/.local/share/opencode/opencode.db-wal /home/devuser/.local/share/opencode/opencode.db-shm' >/dev/null 2>&1; then
+                ok "opencode.db restored from backup (stale WAL/SHM cleared)"
+            else
+                fail "opencode.db restore failed; pre-rollback state is preserved in $snap"
+            fi
+        fi
+    else
+        info "No opencode.db in backup; volume database left untouched"
+    fi
+
     header "5. Recreating Services From Backup"
     if [ "$OVERLAY_ACTIVE" = "1" ]; then
         dc up -d --force-recreate ai-admin ai-dev || fail "Container startup failed; pre-rollback state is preserved in $snap"
@@ -685,11 +730,13 @@ main() {
         echo "     cp ${backup_dir}/${ENV_FILE} ${ENV_FILE}"
         echo "     cp -r ${backup_dir}/overlay/* ./extensions/"
         echo "     docker compose --env-file ${ENV_FILE} --project-directory \"\$(pwd)\" -f ./${ADMIN_DATA_DIR}/upgrade-base.yml -f <overlay> up -d"
+        echo "     (opencode.db is restored automatically by --rollback; manual restore needs ai-dev stopped + WAL/SHM cleanup)"
     else
         echo -e "  ${BOLD}Rollback:${NC} $0 --rollback ${backup_dir}  (or manually:)"
         echo "     cp ${backup_dir}/${COMPOSE_FILE} ${COMPOSE_FILE}"
         echo "     cp ${backup_dir}/${ENV_FILE} ${ENV_FILE}"
         echo "     docker compose --env-file ${ENV_FILE} -f ${COMPOSE_FILE} up -d --force-recreate"
+        echo "     (opencode.db is restored automatically by --rollback; manual restore needs ai-dev stopped + WAL/SHM cleanup)"
     fi
     echo
     info "The V2 line shares no state with V1; a V1↔V2 switch needs fresh volumes."

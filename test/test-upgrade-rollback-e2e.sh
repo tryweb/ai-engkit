@@ -129,7 +129,21 @@ case "$*" in
     echo "fake-ai-dev-container"
     ;;
   *"--status running"*)
-    printf 'ai-engkit-v2dev\nai-engkit-admin-v2dev\n'
+    printf 'ai-engkit-v2\nai-engkit-admin-v2\n'
+    ;;
+  "cp "*)
+    # Simulate a successful copy producing a local file (container:paths are ignored).
+    # NOTE: $* starts with the subcommand, so match the leading word (quoted: a bare
+    # `cp *)` pattern breaks parsing here).
+    dest="${@: -1}"
+    case "$dest" in *:*);; *) [ -n "$dest" ] && touch "$dest" 2>/dev/null;; esac
+    echo "docker $*" >> "$log"
+    ;;
+  *"inspect"*Mounts*)
+    echo "fake-opencode-data-vol"
+    ;;
+  *"inspect"*)
+    echo "fake-image:latest"
     ;;
   *)
     echo "docker $*" >> "$log"
@@ -166,6 +180,7 @@ BACKUP_RETENTION=5
 ENV
 printf '%s\n' 'base: true' > "$SANDBOX/backup_v2_20261201_000000/compose-upgrade-base.yml"
 printf '%s\n' '{"theme":"dark"}' > "$SANDBOX/backup_v2_20261201_000000/openchamber-settings.json"
+printf '%s\n' 'fake-db-at-2.8.2' > "$SANDBOX/backup_v2_20261201_000000/opencode.db"
 
 if [ ! -x "$PROJECT_DIR/upgrade-v2.sh" ]; then
     fail "upgrade-v2.sh is not executable"
@@ -227,6 +242,24 @@ if grep -Fq "openchamber-settings.json" "$FLAG_DOCKER_LOG" && grep -Fq "restart 
     pass "--rollback restores settings into the container and restarts ai-dev"
 else
     fail "--rollback did not restore container settings"
+fi
+# opencode.db: snapshot on the way in, atomic restore (with WAL/SHM cleanup) on the way back.
+SNAP_DB_FOUND=0
+for s in "$SANDBOX"/backup_v2_*/opencode.db; do
+    [ -f "$s" ] && [ "$s" != "$SANDBOX/backup_v2_20261201_000000/opencode.db" ] && SNAP_DB_FOUND=1
+done
+if [ "$SNAP_DB_FOUND" -eq 1 ]; then
+    pass "--rollback snapshots opencode.db before restoring"
+else
+    fail "--rollback did not snapshot opencode.db"
+fi
+if grep -Fq "stop ai-dev" "$FLAG_DOCKER_LOG" \
+    && grep -Fq -- "--volumes-from fake-ai-dev-container" "$FLAG_DOCKER_LOG" \
+    && grep -Fq "opencode.db.new" "$FLAG_DOCKER_LOG" \
+    && grep -Fq "opencode.db-wal" "$FLAG_DOCKER_LOG"; then
+    pass "--rollback stops ai-dev and restores opencode.db atomically (WAL/SHM cleared)"
+else
+    fail "--rollback db restore path incomplete"
 fi
 
 # No-arg form picks the latest backup.
