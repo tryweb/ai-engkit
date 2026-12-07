@@ -1,6 +1,23 @@
 ## [Unreleased]
 
 
+## [2.0.38] - 2026-12-07
+
+### Added
+- Bake openchamber-git-graph extension into the V2 image (pinned v1.2.0, MIT license gate; entrypoint deploys and pre-grants the git service)
+- Render extensions category on admin versions page
+
+### Fixed
+- Harden the agent-models smoke assertion with bounded polling so transient live-probe misses no longer fail the gate
+
+### Documentation
+- Capture lean-ctx 3.12.14 ctx_shell verification and stress test
+
+### Changed
+- Upgrade OpenChamber from 1.24.2 to 2.9.0.
+- Migrate OpenCode CLI from opencode-ai 1.18.32 to @opencode/cli 2.4.5.
+- Upgrade lean-ctx from 3.12.13 to 3.12.14.
+
 ## [2.0.37] - 2026-12-06
 
 ### Added
@@ -2726,7 +2743,7 @@
 
 ## Format
 
-[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.37...HEAD
+[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.38...HEAD
 [0.3.0]: https://github.com/tryweb/ai-engkit/releases/tag/v0.3.0
 [0.3.3]: https://github.com/tryweb/ai-engkit/compare/v0.3.0...v0.3.3
 [0.5.0]: https://github.com/tryweb/ai-engkit/compare/v0.3.3...v0.5.0
@@ -2943,3 +2960,4 @@
 [2.0.35]: https://github.com/tryweb/ai-engkit/compare/v2.0.34...v2.0.35
 [2.0.36]: https://github.com/tryweb/ai-engkit/compare/v2.0.35...v2.0.36
 [2.0.37]: https://github.com/tryweb/ai-engkit/compare/v2.0.36...v2.0.37
+[2.0.38]: https://github.com/tryweb/ai-engkit/compare/v2.0.37...v2.0.38
