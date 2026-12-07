@@ -1,8 +1,8 @@
 # Git Authentication
 
-GitLab HTTPS authentication uses the on-demand `git-credential-glab` helper (per-host `credential.https://<host>.helper`, applied by `setupGlabCredentialHelper()` in `src/admin/lib/glab-auth.ts` after `glab auth login`). Tokens live only in glab's `config.yml`; the legacy global `credential.helper = store` is unset and `~/.git-credentials` is kept empty so no plaintext credential persists. Git identity and the `git-config` named volume survive container restarts.
+GitLab HTTPS authentication uses the on-demand `git-credential-glab` helper (per-host `credential.https://<host>.helper`, applied by `setupGlabCredentialHelper()` in `src/admin/lib/glab-auth.ts` after `glab auth login`). Tokens live only in glab's `config.yml`; the legacy global `credential.helper = store` is unset and `~/.git-credentials` is kept empty so no plaintext credential persists. Git identity and the `git-config-v2` named volume survive container restarts.
 
-**Important:** The container's git/SSH/gh configs are **isolated** from the host — they live in their own named volumes (`git-config`, `ssh-keys`, `gh-config`). Authenticate inside the container; host authentication does not propagate.
+**Important:** The container's git/SSH/gh configs are **isolated** from the host — they live in their own named volumes (`git-config-v2`, `ssh-keys-v2`, `gh-config-v2`). Authenticate inside the container; host authentication does not propagate.
 
 ## First-time Setup
 
@@ -12,19 +12,20 @@ GitLab HTTPS authentication uses the on-demand `git-credential-glab` helper (per
 # Inside the container
 git clone https://github.com/your-org/private-repo.git
 # Enter username + Personal Access Token (PAT) when prompted
-# Credential is saved to ~/.git-credentials in the git-config volume
+# Credential is saved to ~/.git-credentials in the git-config-v2 volume
 ```
 
 ### SSH
 
 ```bash
 # From the host, copy your key into the container
-docker cp ~/.ssh/id_ed25519 ai-dev:/home/devuser/.ssh/
-docker exec ai-dev chmod 600 /home/devuser/.ssh/id_ed25519
-docker exec ai-dev ssh-add ~/.ssh/id_ed25519   # optional for passphrase-protected keys
+# (prod ai-engkit-v2 shown; the dev stack uses ai-engkit-v2dev)
+docker cp ~/.ssh/id_ed25519 ai-engkit-v2:/home/devuser/.ssh/
+docker exec ai-engkit-v2 chmod 600 /home/devuser/.ssh/id_ed25519
+docker exec ai-engkit-v2 ssh-add ~/.ssh/id_ed25519   # optional for passphrase-protected keys
 ```
 
-The ai-dev startup flow automatically reloads existing private keys with an
+The ai-engkit-v2 startup flow automatically reloads existing private keys with an
 empty passphrase into ssh-agent after container restart. Passphrase-protected
 keys are intentionally skipped and must be added interactively.
 
@@ -141,10 +142,10 @@ For SSH, use `~/.ssh/config` Host aliases with different keys.
 
 ```bash
 # Erase a stored credential (interactive)
-docker exec -it ai-dev bash -c 'git credential-store erase'
+docker exec -it ai-engkit-v2 bash -c 'git credential-store erase'
 
 # Or edit the file directly
-docker exec -it ai-dev vi ~/.git-credentials
+docker exec -it ai-engkit-v2 vi ~/.git-credentials
 ```
 
 ## Security Notes
@@ -158,19 +159,19 @@ docker exec -it ai-dev vi ~/.git-credentials
 
 | Volume | Container Path | Content |
 |--------|---------------|---------|
-| `git-config` | `/home/devuser/.config/git` | Git config, `.git-credentials` |
-| `ssh-keys` | `/home/devuser/.ssh` | SSH keys, `known_hosts` |
-| `gh-config` | `/home/devuser/.config/gh` | GitHub CLI auth state |
-| `glab-config` | `/home/devuser/.config/glab-cli` | GitLab CLI auth state |
+| `git-config-v2` | `/home/devuser/.config/git` | Git config, `.git-credentials` |
+| `ssh-keys-v2` | `/home/devuser/.ssh` | SSH keys, `known_hosts` |
+| `gh-config-v2` | `/home/devuser/.config/gh` | GitHub CLI auth state |
+| `glab-config-v2` | `/home/devuser/.config/glab-cli` | GitLab CLI auth state |
 
 Each Docker Compose project gets its own set of these volumes, prefixed by
 project name (for example `v2_glab-config-v2` versus
 `v2dev_glab-config-v2dev` on a host running several projects side by side).
 A PAT added through one environment's Admin UI is written via `docker exec`
-into that environment's sibling ai-dev container only, and lives only in
-that project's volume — other environments never see it. The ai-admin
+into that environment's sibling ai-engkit-v2 container only, and lives only in
+that project's volume — other environments never see it. The ai-engkit-admin-v2
 container itself holds no git credentials, so rebuilding ai-admin is safe;
-recreating ai-dev preserves credentials as long as its volumes are kept
-(`docker compose up -d` without `-v`). To verify which volume an ai-dev
-uses, inspect its mounts (`docker inspect <ai-dev-container>`) and list the
+recreating ai-engkit-v2 preserves credentials as long as its volumes are kept
+(`docker compose up -d` without `-v`). To verify which volume an ai-engkit-v2
+uses, inspect its mounts (`docker inspect <ai-engkit-v2-container>`) and list the
 `hosts:` keys in that volume's `config.yml`, redacting token values.

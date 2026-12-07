@@ -1,5 +1,10 @@
 # Domain Compose Overlay
 
+> **V1 line only.** This document describes the `main`-branch overlay mechanism
+> (`AI_ENGKIT_COMPOSE_OVERLAY`, `admin-data/upgrade-base.yml`). The V2 line
+> (`v2` branch) does not support domain overlays: `upgrade-v2.sh` has no
+> overlay logic. V1 reference: [main branch docs](https://github.com/tryweb/ai-engkit/blob/main/docs/DOMAIN_COMPOSE_OVERLAY.md).
+
 AI-EngKit owns the upstream base Compose file. A domain deployment can own
 **exactly one** local overlay that extends the `ai-dev` service so domain
 integrations survive AI-EngKit upgrades, restarts, and database maintenance
