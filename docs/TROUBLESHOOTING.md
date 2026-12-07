@@ -557,13 +557,22 @@ make backup-list
 # or: ls -dt backup_v2_*
 ```
 
+With `AI_ENGKIT_COMPOSE_OVERLAY` set, upgrade validates the overlay, stages
+the upstream base into `admin-data-v2/upgrade-base.yml`, and recreates
+`ai-admin` + `ai-dev` with base+overlay (service-scoped); any failure refuses
+before changing the running deployment. `make` targets track the overlay
+automatically once staged.
+
 Upgrade/rollback must run on the Docker host from the install directory
 (`install-v2.sh` / `upgrade-v2.sh` refuse to run inside a container unless
 `AI_ENGKIT_SKIP_HOST_CHECK=1` is set for tests). To skip the hardware
 preflight in constrained environments: `SKIP_SYSTEM_CHECK=1`.
 
-> V1 domain-overlay restore procedures (overlay dirs under `admin-data/`)
-> have no V2 equivalent — `upgrade-v2.sh` only handles the files above. For
+> Domain overlays: set `AI_ENGKIT_COMPOSE_OVERLAY=<file>` in `.env.v2` (file
+> lives in `./extensions/`). `upgrade-v2.sh` validates it against the same
+> allowlist as the Admin resolver, stages the upstream base, and recreates
+> with base+overlay; `--rollback` restores the overlay file and staged base
+> together. See [Domain Compose Overlay](./DOMAIN_COMPOSE_OVERLAY.md). For
 > V1 overlay questions, see the `main`-branch docs.
 
 ## Logs and Debugging

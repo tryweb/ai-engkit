@@ -24,10 +24,12 @@ misconfiguration when a stray standard-named compose file is present
 - Check in `Makefile.v2` at repo root; `install-v2.sh fetch_assets`
   downloads it as `./Makefile` (never overwrites an existing one, warns
   instead of failing when the download fails).
-- Every target expands through one variable:
-  `COMPOSE := docker compose --env-file .env.v2 -f docker-compose.v2.yml`
-  (mirrors `dc()` in `upgrade-v2.sh`), plus `upgrade`/`rollback`/`backup-list`
-  conveniences. `make` with no args prints the target table.
+- Every target expands through one variable (mirrors `dc()` in
+  `upgrade-v2.sh`), plus `upgrade`/`rollback`/`backup-list`
+  conveniences. `make` with no args prints the target table. With
+  `AI_ENGKIT_COMPOSE_OVERLAY` set and a staged base present, targets
+  transparently operate on base+overlay; without a staged base they fall
+  back to base-only with a warning (validation stays in `upgrade-v2.sh`).
 - `install-v2.sh` warns when `make` is absent:
   `apk add make` (Alpine) / `apt-get install -y make` (Debian/Ubuntu).
 

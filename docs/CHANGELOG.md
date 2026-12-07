@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+### Added
+- Domain Compose overlay support on the V2 host path: `upgrade-v2.sh` detects `AI_ENGKIT_COMPOSE_OVERLAY`, validates against the Admin allowlist, stages the upstream base, and recreates base+overlay (service-scoped); `--rollback` restores the overlay file and staged base together; verified against the real ep-design overlay from 197 on host 199
+- Host `Makefile` (`make up/ps/logs/upgrade/rollback/...`) fetched by `install-v2.sh`; overlay-aware once staged (falls back to base-only with a warning)
+- `install-v2.sh` warns when `make` or `jq` is missing (both needed for overlay workflows)
+
+### Fixed
+- V2 README rewritten (was mostly V1 content); ARCHITECTURE/TROUBLESHOOTING rewritten for the V2 line; TOOLING/GIT_AUTHENTICATION de-V1ed; DOMAIN_COMPOSE_OVERLAY converted to V2 terms
+
 
 ## [2.0.39] - 2026-12-08
 
