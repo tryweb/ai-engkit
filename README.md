@@ -108,6 +108,10 @@ docker compose --project-directory . \
 
 Host `upgrade.sh` backups use `backup_<TIMESTAMP>/` and print the corresponding restore paths. Restoring configuration files does not restore Docker images or persistent volume data. To deploy a previous image as well, set `AI_ENGKIT_VERSION` to the desired release tag before starting the services.
 
+### V2 release line
+
+V2 (OpenCode 2 + OpenChamber 2) ships from the `v2` branch with disjoint `-v2` volumes and ports 8002/8082 — see the [V2 README](https://github.com/tryweb/ai-engkit/blob/v2/README.md) for install, host maintenance (`make`), and one-click rollback.
+
 ### Domain Compose overlay
 
 Domain deployments can preserve one local Compose overlay across upgrades, restarts, and maintenance recreates by setting `AI_ENGKIT_COMPOSE_OVERLAY` in `.env`. The overlay is validated before any recreate and may only extend the `ai-dev` service (environment, networks, named volumes, labels, healthcheck); it cannot change the image, ports, privilege settings, Docker socket mounts, or the Admin/domain worker services. The host `upgrade.sh` path is overlay-aware: it requires `jq`, validates the target base and overlay on the host, backs up the current effective inputs, and then recreates `ai-admin` and `ai-dev` from the base-plus-overlay configuration without silently falling back to base-only. The Admin API reports overlay status; there is no overlay editor or UI warning flow. See [Domain Compose Overlay](./docs/DOMAIN_COMPOSE_OVERLAY.md).
