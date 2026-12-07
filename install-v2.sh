@@ -150,6 +150,8 @@ fetch_assets() {
     else
         ok "Makefile already exists"
     fi
+    command -v make >/dev/null 2>&1 \
+        || warn "make is not installed; the ./Makefile shortcuts need it (Alpine: apk add make, Debian/Ubuntu: apt-get install -y make)"
 }
 
 prompt_passwords() {
