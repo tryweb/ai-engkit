@@ -137,6 +137,10 @@ fetch_assets() {
     else
         ok "$ENV_FILE already exists"
     fi
+    echo "  Downloading latest upgrade-v2.sh..."
+    download "$REPO_URL/upgrade-v2.sh" upgrade-v2.sh || fail "Failed to download upgrade-v2.sh"
+    chmod +x upgrade-v2.sh
+    ok "upgrade-v2.sh ready (run ./upgrade-v2.sh later to upgrade or roll back)"
 }
 
 prompt_passwords() {
