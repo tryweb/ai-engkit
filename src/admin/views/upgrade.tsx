@@ -144,8 +144,8 @@ const UpgradeContent: FC<{ devBuild?: boolean } & Partial<VersionsViewData>> = (
         if (skeletons) skeletons.style.display = "none";
         if (!dataContainer) return;
         const imageMetaLabels = { image: "Image", digest: "Digest", created: "Created", version: "Version" };
-        const categoryLabels = { core: "Core", cli: "CLI", mcp: "MCP", plugin: "Plugin" };
-        const categoryOrder = ["core", "cli", "mcp", "plugin"];
+        const categoryLabels = { core: "Core", cli: "CLI", mcp: "MCP", plugin: "Plugin", skills: "Skills", extensions: "Extensions" };
+        const categoryOrder = ["core", "cli", "mcp", "plugin", "skills", "extensions"];
         let html = '<div class="card"><h3>Image Metadata</h3><table>';
         const imageEntries = Object.entries(imageMeta || {});
         if (imageEntries.length === 0) {

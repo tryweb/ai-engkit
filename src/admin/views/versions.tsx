@@ -6,6 +6,7 @@ const categoryLabels: Record<string, string> = {
   mcp: "MCP",
   plugin: "Plugin",
   skills: "Skills",
+  extensions: "Extensions",
 };
 
 const imageMetaLabels: Record<string, string> = {
@@ -15,7 +16,7 @@ const imageMetaLabels: Record<string, string> = {
   version: "Version",
 };
 
-const categoryOrder = ["core", "cli", "mcp", "plugin", "skills"];
+const categoryOrder = ["core", "cli", "mcp", "plugin", "skills", "extensions"];
 
 const CategoryCard: FC<{ title: string; tools: Record<string, string> }> = ({ title, tools }) => (
   <div class="card">
