@@ -23,6 +23,8 @@ their recommended fixes.
 - [Data Issues](#data-issues)
 - [Upgrade and Rollback](#upgrade-and-rollback)
 - [Logs and Debugging](#logs-and-debugging)
+- [Common Error Codes](#common-error-codes)
+- [Still Not Resolved?](#still-not-resolved)
 
 ## Quick Diagnostic Flow
 
@@ -319,7 +321,7 @@ docker exec ai-engkit-v2 sudo chown -R devuser:devuser /home/devuser/.config/gh/
 ### glab as a Git Credential Helper with a Versioned Path
 
 > Related issue: [#4](https://github.com/tryweb/ai-engkit/issues/4)
-> Note: this happens on the user's **host** environment, not inside the container. Inside the container, Git uses `credential.helper store` (see `entrypoint.d/04-init-git-ssh.sh`), so the problem does not apply there.
+> Note: this happens on the user's **host** environment, not inside the container. Inside the container there is deliberately **no** `credential.helper = store` (it would persist tokens in plaintext and override the managed per-host `glab` helper); GitLab auth inside the container flows through the on-demand `git-credential-glab` helper after `glab auth login`, so the versioned-path problem does not apply there.
 
 **Symptom**: after you manually configure `glab` as Git's credential helper, `brew upgrade glab` breaks authenticated operations such as `push` and `pull`:
 
@@ -507,10 +509,10 @@ All V2 volumes are `-v2` suffixed and never shared with V1. Key names:
 ```bash
 # Check volume state
 docker volume ls
-docker volume inspect opencode-data-v2
+docker volume inspect v2_opencode-data-v2
 
 # Inspect files inside the volume
-docker run --rm -v opencode-data-v2:/data alpine ls -la /data
+docker run --rm -v v2_opencode-data-v2:/data alpine ls -la /data
 
 # Copy files back to the host
 docker cp ai-engkit-v2:/home/devuser/workspace/important-file ./backup/

@@ -11,8 +11,10 @@ GitLab HTTPS authentication uses the on-demand `git-credential-glab` helper (per
 ```bash
 # Inside the container
 git clone https://github.com/your-org/private-repo.git
-# Enter username + Personal Access Token (PAT) when prompted
-# Credential is saved to ~/.git-credentials in the git-config-v2 volume
+# Enter username + Personal Access Token (PAT) when prompted.
+# Without a store helper git re-prompts every time; for GitLab, persistence
+# comes from the per-host glab credential helper after `glab auth login`
+# (tokens live in glab's config.yml, `~/.git-credentials` stays empty).
 ```
 
 ### SSH
@@ -140,12 +142,16 @@ For SSH, use `~/.ssh/config` Host aliases with different keys.
 
 ## Updating or Clearing Credentials
 
-```bash
-# Erase a stored credential (interactive)
-docker exec -it ai-engkit-v2 bash -c 'git credential-store erase'
+No `credential.helper = store` is configured inside the container, so there is
+no stored-credential file to erase — `git credential-store erase` is a no-op
+and `~/.git-credentials` is kept empty by design. To revoke container GitLab
+access, remove the per-host helper entry or log out:
 
-# Or edit the file directly
-docker exec -it ai-engkit-v2 vi ~/.git-credentials
+```bash
+# Inside the container: drop the glab credential (see logoutGlab in src/admin/lib/glab-auth.ts)
+glab auth logout
+# Or unset a single host's helper (leaves glab's own login intact)
+git config --global --unset credential.https://<host>.helper
 ```
 
 ## Security Notes

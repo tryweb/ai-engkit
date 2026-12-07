@@ -40,14 +40,14 @@ lean-ctx remains available for memory and knowledge persistence (`ctx_knowledge`
 
 The task-7 G0 verdict is immutably `disable-routing` because the required campaign stopped before execution (`campaignExecuted=false`, `campaignCommandCount=0`). This repository therefore has no runtime routing toggle: generated guidance is the routing state, and automatic Read, Search, and Shell routing is absent/disabled. Re-enable requires a new isolated passing G0-G4 evaluation followed by an explicit repository guidance decision; drift reports remain report-only and never re-enable routing.
 
-The one-time migration changes only an eligible `lite`, `standard`, or `max` runtime compression value. It first writes `${LEANCTX_RUNTIME_CONFIG}.pre-migration-v1`, then writes `off` and `${LEANCTX_RUNTIME_CONFIG}.migration-v1`. To roll back in a disposable environment, restore that versioned backup and keep the marker so startup does not silently migrate it again; Apply and restart remain explicit administrator actions. Removing the marker is an intentional migration re-run, not a routing re-enable.
+The one-time migration changes only an `off` runtime compression value (to `lite`); `lite`, `standard`, and `max` are left alone. It first writes `${LEANCTX_RUNTIME_CONFIG}.pre-migration-v2`, then writes `lite` and `${LEANCTX_RUNTIME_CONFIG}.migration-v2`. To roll back in a disposable environment, restore that versioned backup and keep the marker so startup does not silently migrate it again; Apply and restart remain explicit administrator actions. Removing the marker is an intentional migration re-run, not a routing re-enable.
 
 Use only a disposable runtime configuration when rehearsing rollback:
 
 ```bash
 CONFIG=/tmp/opencode/lean-ctx-rollback/config.toml
-cp -- "${CONFIG}.pre-migration-v1" "$CONFIG"
-test -f "${CONFIG}.migration-v1"
+cp -- "${CONFIG}.pre-migration-v2" "$CONFIG"
+test -f "${CONFIG}.migration-v2"
 ```
 
 Re-enable has no direct toggle. A candidate must first pass the checked-in live gates and isolated campaign, then receive an explicit repository-guidance decision:
@@ -100,7 +100,7 @@ Default plugin setup on the V2 line:
 
 - opencode `plugin` list is empty by design (no `oh-my-openagent` runtime, D1)
 - `b1-routing` / `m3-enforcer` load baked from the image automatically
-- `superpowers@git+https://github.com/obra/superpowers.git`
+- `superpowers` ships as baked skills (not an OpenCode plugin), symlinked per-project into `.opencode/skills`
 
 AI-EngKit also bakes in project-visible skills such as:
 

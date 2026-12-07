@@ -41,15 +41,17 @@ URL: the value is operator-controlled only.
 
 | Host path | Admin container path | Mode |
 |---|---|---|
-| `./extensions/` | `/opt/ai-engkit/extensions/` | read-only |
+| `./extensions/` | `/opt/ai-engkit/extensions/` | read-only (created by `install-v2.sh`; `upgrade-v2.sh` requires it to pre-exist and refuses without it) |
 | `./admin-data-v2/upgrade-base.yml` | `/opt/ai-engkit/compose-upgrade-base.yml` | read-write |
 | `./docker-compose.v2.yml` | `/opt/ai-engkit/compose.yml` | read-write (base-only installs) |
 
-`install-v2.sh` and `upgrade-v2.sh` create both host paths before Compose starts; a
+`install-v2.sh` creates both host paths before Compose starts; a
 missing bind-mount source for a file is otherwise auto-created as a directory by
-Docker. Every overlay-aware Compose invocation also passes
-`--project-directory /opt/ai-engkit` so relative host paths keep the
-installation-root semantics.
+Docker (`upgrade-v2.sh` requires a pre-existing `./extensions` when an overlay
+is configured and refuses without it). Every overlay-aware Compose invocation
+also passes a project directory — the install root on the host
+(`--project-directory "$(pwd)"`), `/opt/ai-engkit` inside the Admin
+container — so relative host paths keep the installation-root semantics.
 
 ## Allowed and protected surface
 
@@ -154,9 +156,10 @@ behavior.
 
 ## Backups and rollback
 
-Each Admin upgrade backup (`backup_v2_<timestamp>/`) is mode `0700`; sensitive
-files (`.env.v2`, provider keys, OpenChamber settings, overlay content, staged base)
-are mode `0600`. The backup records the prior staged base and an
+Each upgrade backup is mode `0700`: host-side `backup_v2_<timestamp>/`,
+Admin-side `pre-<timestamp>/` under `/opt/ai-engkit/backups`. Sensitive
+files (`.env.v2`, provider keys, OpenChamber settings, overlay content,
+staged base) are mode `0600`. The backup records the prior staged base and an
 `overlay/` copy plus `overlay-reference.txt` so the effective configuration can
 be reconstructed. No `.env.v2` value or overlay content is written to upgrade logs.
 
