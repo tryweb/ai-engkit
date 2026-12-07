@@ -1,10 +1,12 @@
-# AI-EngKit
+# AI-EngKit (V2 line)
 
-> **A reproducible, self-hosted AI engineering workspace for developers and small teams.**
+> **A reproducible, self-hosted AI engineering workspace for developers and small teams — OpenCode 2 + OpenChamber 2.**
 
 AI-EngKit packages [OpenCode](https://opencode.ai), [OpenChamber](https://openchamber.dev/), MCP tooling, browser automation, Git workflows, and common build tools into a persistent Ubuntu 24.04 Docker environment.
 
 It is for people who want a ready-to-run AI coding workspace without assembling and maintaining the toolchain by hand. It is **not** a hosted AI service and is designed for trusted development environments.
+
+This branch (`v2`) is the V2 release line: native OpenCode 2 agent runtime with **no `oh-my-openagent`**, fully disjoint `-v2` volumes, and no shared state with the V1 line (`main` branch).
 
 [![CI](https://github.com/tryweb/ai-engkit/actions/workflows/ci.yml/badge.svg)](https://github.com/tryweb/ai-engkit/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
@@ -30,34 +32,42 @@ Before installing, have:
 
 ## Quick start
 
-Install the current production channel from `main`:
+Install the V2 production stack from this branch (a directory separate from any V1 install):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/tryweb/ai-engkit/refs/heads/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/tryweb/ai-engkit/v2/install-v2.sh | bash
 ```
 
-The installer checks system requirements, asks for the OpenChamber and Admin passwords when they are not already set, creates the persistent volumes, and starts the services.
+The installer checks system requirements, asks for the OpenChamber and Admin passwords when they are not already set, downloads the Compose file, env example, `upgrade-v2.sh`, and host `Makefile`, creates the persistent volumes, and starts the services.
 
 After installation:
 
-- OpenChamber: [http://localhost:8000](http://localhost:8000)
-- Admin Dashboard: [http://localhost:8080](http://localhost:8080)
+- OpenChamber: [http://localhost:8002](http://localhost:8002)
+- Admin Dashboard: [http://localhost:8082](http://localhost:8082)
 
-The installer-generated `.env` is the source of truth for your ports and credentials. Do not use the example passwords in a network-accessible deployment; `OPENCHAMBER_UI_PASSWORD` is `chamber` and `OPENCODE_SERVER_PASSWORD` is `devonly` in the example configuration, and both should be replaced. `ADMIN_PASSWORD` must also be set to a deployment-specific value.
+The installer-generated `.env.v2` is the source of truth for your ports and credentials (note the leading dot — use `ls -la` to see it). Do not use the example passwords in a network-accessible deployment; `OPENCHAMBER_UI_PASSWORD` is `chamber` and `OPENCODE_SERVER_PASSWORD` is `devonly` in the example configuration, and both should be replaced. `ADMIN_PASSWORD` must also be set to a deployment-specific value.
+
+Port map across lines (V2 coexists on one host with V1):
+
+| Service | V1 prod | V1 dev | V2 prod | V2 dev |
+|---|---|---|---|---|
+| OpenChamber | 8000 | 8001 | **8002** | 8003 |
+| Admin | 8080 | 8081 | **8082** | 8083 |
 
 ## What is included?
 
 ### Core workspace
 
-- OpenCode AI agent (backend) with OpenChamber web UI (frontend); the CLI is available inside the container via `docker exec`
+- OpenCode 2.x AI agent (native, backend) with OpenChamber 2.x web UI (frontend); the CLI is available inside the container via `docker exec`
+- No `oh-my-openagent` runtime: the opencode `plugin` list is empty by design; routing/fallback (`b1-routing`) and enforcement (`m3-enforcer`) plugins load baked from the image
 - CodeGraph, lean-ctx, and Playwright MCP integrations
-- OpenSpec, Superpowers, baked skills, and OpenCode plugin support
+- OpenSpec, Superpowers, and baked skills
 - `git`, `gh`, `glab`, Docker Compose, Buildx, Homebrew, bun, Python, ripgrep, jq, tmux, SSH, rsync, and common build tools
 - Bundled Playwright Chromium, resolved at runtime through the `pw-mcp` wrapper
 
 ### Admin Dashboard
 
-The `ai-admin` service runs as a separate service from the main `ai-dev` container, using the same image and shared operational volumes. No separate Admin image is required.
+The `ai-admin-v2` service runs as a separate service from the main `ai-engkit-v2` container, using the same image and shared operational volumes. No separate Admin image is required.
 
 It provides:
 
@@ -76,69 +86,25 @@ See the [architecture guide](./docs/ARCHITECTURE.md) for the service and storage
 
 ## Upgrade and rollback
 
-Upgrade an existing installation with the same supported release flow:
+Upgrade with the same script the installer fetched (or pipe it directly):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/tryweb/ai-engkit/refs/heads/main/upgrade.sh | bash
+./upgrade-v2.sh
+# or: curl -fsSL https://raw.githubusercontent.com/tryweb/ai-engkit/v2/upgrade-v2.sh | bash
 ```
 
-The upgrade script backs up the Compose inputs and `.env`, downloads the latest Compose configuration, merges newly introduced variables without overwriting custom values, pulls the image, recreates the service, waits for the container to be running, and removes dangling images. When a domain overlay is configured, the base, overlay, and environment inputs are backed up together and the effective base-plus-overlay configuration is recreated. Re-running `install.sh` on an existing installation delegates to this upgrade flow.
+The upgrade script backs up the Compose file and `.env.v2` into `backup_v2_<timestamp>/`, downloads the latest Compose configuration, merges newly introduced variables without overwriting custom values, pulls the image, recreates the services, waits for them to report running, and prunes old backups beyond `BACKUP_RETENTION` (default 5). The V2 line never shares state with V1 — the upgrade refuses a V1 directory and warns on V1 volumes.
 
-To restore the backed-up Compose and environment settings, stop the services first. For an Admin-managed backup, use the files under `backups/pre-<timestamp>/`:
+One-click rollback to any backup (snapshots the current, possibly broken state first, so nothing is lost):
 
 ```bash
-docker compose down
-cp backups/pre-<timestamp>/.env .env
-cp backups/pre-<timestamp>/compose.yml docker-compose.yml
-# No overlay: start the restored base-only configuration.
-docker compose up -d
+./upgrade-v2.sh --rollback                 # latest backup_v2_* directory
+./upgrade-v2.sh --rollback backup_v2_20261201_000000
 ```
 
-For an overlay installation, restore the staged base and the backed-up overlay
-before starting services. Do not run the base-only command above:
+## Host maintenance
 
-```bash
-cp backups/pre-<timestamp>/compose-upgrade-base.yml admin-data/upgrade-base.yml
-cp backups/pre-<timestamp>/overlay/<name> extensions/<name>
-docker compose --project-directory . \
-  -f admin-data/upgrade-base.yml -f extensions/<name> up -d
-```
-
-Host `upgrade.sh` backups use `backup_<TIMESTAMP>/` and print the corresponding restore paths. Restoring configuration files does not restore Docker images or persistent volume data. To deploy a previous image as well, set `AI_ENGKIT_VERSION` to the desired release tag before starting the services.
-
-### Domain Compose overlay
-
-Domain deployments can preserve one local Compose overlay across upgrades, restarts, and maintenance recreates by setting `AI_ENGKIT_COMPOSE_OVERLAY` in `.env`. The overlay is validated before any recreate and may only extend the `ai-dev` service (environment, networks, named volumes, labels, healthcheck); it cannot change the image, ports, privilege settings, Docker socket mounts, or the Admin/domain worker services. The host `upgrade.sh` path is overlay-aware: it requires `jq`, validates the target base and overlay on the host, backs up the current effective inputs, and then recreates `ai-admin` and `ai-dev` from the base-plus-overlay configuration without silently falling back to base-only. The Admin API reports overlay status; there is no overlay editor or UI warning flow. See [Domain Compose Overlay](./docs/DOMAIN_COMPOSE_OVERLAY.md).
-
-### V2 release line (OpenCode 2 + OpenChamber 2)
-
-The V2 line is a **separate release line** (branch `v2`) with no
-`oh-my-openagent` runtime and fully disjoint `-v2` volumes. It coexists on one
-host with V1:
-
-| Service | V1 prod | V1 dev | V2 prod | V2 dev |
-|---|---|---|---|---|
-| OpenChamber | 8000 | 8001 | **8002** | 8003 |
-| Admin | 8080 | 8081 | **8082** | 8083 |
-
-Install or upgrade a V2 deployment from a directory separate from any V1 install:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/tryweb/ai-engkit/v2/install-v2.sh | bash
-curl -fsSL https://raw.githubusercontent.com/tryweb/ai-engkit/v2/upgrade-v2.sh | bash
-```
-
-The V2 prod stack is `docker-compose.v2.yml`, driven by `.env.v2`
-(`docker compose --env-file .env.v2 -f docker-compose.v2.yml up -d`); the V2 dev
-stack is `docker-compose.v2.dev.yml` (builds locally, ports 8003/8083). The V2
-line never shares state with V1 — the upgrade refuses a V1 directory and warns
-on V1 volumes.
-
-The installer also fetches `upgrade-v2.sh` and a `Makefile` into the install
-directory. For day-to-day host maintenance, use the Makefile — it wraps the
-required flags, since bare `docker compose …` commands do not match the V2
-file names (`no configuration file provided`, or a silent misconfiguration
-that misses `.env.v2`):
+The install directory ships a `Makefile` that wraps the non-standard Compose file names — use it instead of bare `docker compose` commands, which fail with `no configuration file provided` (or silently miss `.env.v2`):
 
 ```bash
 cd /opt/ai-engkit
@@ -147,32 +113,31 @@ make ps         # container status
 make status     # chamber + admin health
 make logs SVC=ai-admin   # follow logs (SVC=ai-dev for the workspace container)
 make up         # recreate after editing .env.v2 (restart alone does NOT re-read env)
-make upgrade    # formal upgrade: backup -> update -> recreate
-make rollback   # one-click rollback to the latest backup_v2_* (snapshots current state first)
+make upgrade    # formal upgrade (same as ./upgrade-v2.sh)
+make rollback   # one-click rollback to the latest backup
 ```
 
-`./upgrade-v2.sh --rollback [backup-dir]` restores compose/env/upgrade-base
-plus OpenChamber settings and recreates the services; the pre-rollback state
-is preserved in a new snapshot directory. This replaces the manual
-copy-back procedure for V2. (Note: `.env.v2` starts with a dot — use `ls -la`
-to see it.)
+Requires GNU `make` on the host (`apk add make` on Alpine, `apt-get install -y make` on Debian/Ubuntu); the installer warns when it is missing.
+
+## V1 line
+
+The V1 line lives on the [`main`](https://github.com/tryweb/ai-engkit/blob/main/README.md) branch (OpenCode 1.x + `oh-my-openagent`, ports 8000/8080). The two lines share no state: disjoint `-v2` volumes, env files, and install directories.
 
 ## Configuration
 
-Copy `.env.example` to `.env` when configuring a checkout manually. The installer normally creates it for you. The optional package variables below can be added to `.env` even when they are not present in the example file.
+Copy `.env.v2.example` to `.env.v2` when configuring a checkout manually. The installer normally creates it for you.
 
 | Variable | Default / behavior | Purpose |
 |----------|--------------------|---------|
-| `CHAMBER_PORT` | `8000` | Host port for OpenChamber |
-| `ADMIN_PORT` | `8080` | Host port for the Admin Dashboard |
-| `AI_ENGKIT_VERSION` | unset (`latest`) | Optional image/release tag to pin |
+| `CHAMBER_V2_PORT` | `8002` | Host port for OpenChamber |
+| `ADMIN_V2_PORT` | `8082` | Host port for the Admin Dashboard |
+| `AI_ENGKIT_VERSION` | unset (`v2`) | Optional image/release tag to pin |
 | `OPENCODE_SERVER_PASSWORD` | `devonly` in example | OpenCode API password; replace it |
 | `OPENCHAMBER_UI_PASSWORD` | `chamber` in example | OpenChamber password; installer prompts for it |
+| `OPENCHAMBER_HOST` | `0.0.0.0` | Bind address for OpenChamber |
 | `ADMIN_PASSWORD` | **required** | Admin Dashboard password; installer prompts for it |
-| `AI_ENGKIT_COMPOSE_OVERLAY` | unset (disabled) | One local overlay for the `ai-dev` service |
-| `OPENCODE_PLUGINS` | bundled plugin list | Comma-separated OpenCode plugins |
 | `OPENCODE_PROVIDER` | unset | Custom provider JSON injected into `opencode.json` |
-| `WORKSPACE_PATH` | named volume | Set a host path for a bind-mounted workspace |
+| `WORKSPACE_PATH` | named volume | Set an absolute host path for a bind-mounted workspace |
 | `BACKUP_RETENTION` | `5` | Number of upgrade backups to retain |
 | `APT_PACKAGES` | unset | Extra apt packages installed at startup |
 | `BREW_PACKAGES` | unset | Extra Homebrew packages installed at startup |
@@ -182,52 +147,48 @@ Copy `.env.example` to `.env` when configuring a checkout manually. The installe
 
 ### Workspace and persistent data
 
-By default, the workspace uses the named `workspace` volume. To edit files directly with a host IDE:
+By default, the workspace uses the named `workspace-v2` volume. To edit files directly with a host IDE:
 
 ```bash
-echo "WORKSPACE_PATH=/home/user/projects" >> .env
-docker compose up -d --force-recreate
+echo "WORKSPACE_PATH=/home/user/projects" >> .env.v2
+docker compose --env-file .env.v2 -f docker-compose.v2.yml up -d --force-recreate
 ```
 
 > **Docker-out-of-Docker (DooD) note:** Use an absolute host path, not `./workspace`. Relative paths resolve from the admin container's Compose directory (`/opt/ai-engkit`), which can mount the wrong host directory during upgrades.
 
-Important persistent volumes include:
+Important persistent volumes include (all `-v2` suffixed, never shared with V1):
 
 | Volume | Container path | Contents |
 |--------|----------------|----------|
-| `opencode-config` | `/home/devuser/.config/opencode` | OpenCode settings, plugins, agents |
-| `opencode-data` | `/home/devuser/.local/share/opencode` | Sessions and conversations |
-| `openchamber-data` | `/home/devuser/.config/openchamber` | OpenChamber settings and themes |
-| `git-config` / `ssh-keys` | Git and SSH config paths | Git identity, credentials, keys |
-| `gh-config` / `glab-config` | GitHub/GitLab CLI paths | CLI authentication state |
-| `workspace` | `/home/devuser/workspace` | Projects and source files |
-| `lean-ctx-data` / `lean-ctx-state` | lean-ctx data paths | Index, knowledge base, logs, and state |
+| `workspace-v2` | `/home/devuser/workspace` | Projects and source files |
+| `opencode-config-v2` | `/home/devuser/.config/opencode` | OpenCode settings, agents |
+| `opencode-data-v2` | `/home/devuser/.local/share/opencode` | Sessions and conversations |
+| `openchamber-data-v2` | `/home/devuser/.config/openchamber` | OpenChamber settings and themes |
+| `git-config-v2` / `ssh-keys-v2` | Git and SSH config paths | Git identity, credentials, keys |
+| `gh-config-v2` / `glab-config-v2` | GitHub/GitLab CLI paths | CLI authentication state |
 
 For HTTPS, SSH, multiple accounts, and credential isolation, see [Git authentication](./docs/GIT_AUTHENTICATION.md).
 
 ### Providers
 
-The Admin Dashboard **Providers** page (`/providers`) edits `OPENCODE_PROVIDER` through structured cards with a raw-JSON fallback per provider, and manages API keys for key-managed providers: Opencode Go, OpenAI API, Nvidia API, and OpenRouter. OpenAI also supports the ChatGPT Pro/Plus headless OAuth connection.
+The Admin Dashboard **Providers** page (`/providers`) edits `OPENCODE_PROVIDER` through structured cards with a raw-JSON fallback per provider, and manages API keys for key-managed providers through the key registry (`admin-data-v2/provider-keys.json`, `0600`, never in `.env.v2` so keys never leak through `docker inspect`).
 
-- Provider definitions still live in `OPENCODE_PROVIDER` in `.env` and are injected into `opencode.json` on startup.
-- Provider API keys are stored in `admin-data/provider-keys.json` (directory-mounted into the admin container as `/opt/ai-engkit/admin-data`, with the file set to `0600`), deliberately not in `.env` so keys never leak through `docker inspect`.
-- The active key for a key-managed provider is written to the opencode auth store (`~/.local/share/opencode/auth.json`) and applied by restarting the ai-dev container; the page shows a restart-required state and offers the same restart flow as Secrets.
-- When a key-managed provider has an existing key in the auth store, the dashboard supports importing it into the provider-key registry; provider metadata also mirrors an auth-store-only API key into the registry.
+- The active key for a key-managed provider is written to the opencode auth store (`~/.local/share/opencode/auth.json`) and applied by restarting the ai-dev container; the page shows a restart-required state.
+- A fresh install with no provider keys shows an empty model catalog by design (`catalogAvailable: false`); configure at least one key to enable the live catalog.
 
 ## Ports
 
 | Container port | Default host mapping | Purpose |
 |----------------|----------------------|---------|
-| `3000` | `${CHAMBER_PORT:-8000}` | OpenChamber Web UI |
-| `3000` | `${CHAMBER_DEV_PORT:-8001}` | OpenChamber Web UI in development |
+| `3000` | `${CHAMBER_V2_PORT:-8002}` | OpenChamber Web UI |
+| `3000` | `${CHAMBER_V2DEV_PORT:-8003}` | OpenChamber Web UI in development |
 | `4095` | internal | OpenCode service |
-| `8080` | `${ADMIN_PORT:-8080}` | Admin Dashboard |
-| `8080` | `${ADMIN_DEV_PORT:-8081}` | Admin Dashboard in development |
+| `8080` | `${ADMIN_V2_PORT:-8082}` | Admin Dashboard |
+| `8080` | `${ADMIN_V2DEV_PORT:-8083}` | Admin Dashboard in development |
 
 ## Documentation
 
 - [Architecture](./docs/ARCHITECTURE.md) — services, data flow, storage, and startup behavior
-- [Domain Compose Overlay](./docs/DOMAIN_COMPOSE_OVERLAY.md) — one local overlay for domain `ai-dev` integrations
 - [Tooling](./docs/TOOLING.md) — MCP servers, CLI tools, package managers, and extension points
 - [Security policy](./SECURITY.md) — threat model, trust assumptions, and reporting
 - [Troubleshooting](./docs/TROUBLESHOOTING.md) — known issues and fixes
@@ -238,22 +199,21 @@ Traditional Chinese guides are available for [contributing](./docs/CONTRIBUTING_
 
 ## Development and testing
 
-Build and run the development stack:
+Build and run the V2 development stack (builds the image locally, ports 8003/8083):
 
 ```bash
-docker compose -p dev -f docker-compose.dev.yml build --no-cache
-docker compose -p dev -f docker-compose.dev.yml up -d
+docker compose -f docker-compose.v2.dev.yml build --no-cache
+docker compose -f docker-compose.v2.dev.yml up -d
 ```
 
 Run the available checks:
 
 ```bash
-./test/run-tests.sh          # tests against a running container
-./test/test-admin.sh         # Admin Dashboard integration tests
-./test/test-full.sh          # full build, test, and cleanup cycle
+./test/test-full.sh                  # full build, test, and cleanup cycle
+./test/test-v2.sh [cell]             # isolated V2 cells against the dev stack
+./test/test-v2-admin-integration.sh  # Admin Dashboard integration tests
+./test/run-tests.sh                  # tests against a running container
 ```
-
-`run-tests.sh` and `test-admin.sh` target the development Compose project and require its services to be running. `test-full.sh` is for disposable development environments: before rebuilding, it removes the dev project's containers and named volumes with `down -v`, including persisted development workspace and configuration data.
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) before submitting changes.
 
