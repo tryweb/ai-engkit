@@ -94,7 +94,7 @@ graph LR
 ```
 
 - **ai-dev** (`ai-engkit-v2`): workspace container. Image default `ENTRYPOINT` is `tini → /entrypoint.sh`; default `CMD` runs `openchamber serve`, then the agent-models reconcile script, then `openchamber logs`. No `healthcheck` block in Compose — the host `upgrade-v2.sh` health gate counts both services as `running` (`dc ps --status running`, 30 × 2 s).
-- **ai-admin** (`ai-engkit-admin-v2`): same image, explicit `entrypoint: [tini, /entrypoint.sh]`, `working_dir: /opt/admin`, `command: bun run /opt/admin/server.ts`. Has its own `healthcheck` (`curl -f http://localhost:8080/healthz`, 30 s interval). Mounts the **host install directory** (`./.env.v2`, `./docker-compose.v2.yml`, `./admin-data-v2`, `./backups-v2`, `./extensions`) so the Admin UI upgrade path can rewrite them — these file-level binds only resolve when Compose runs **on the Docker host** (`install-v2.sh` / `upgrade-v2.sh` refuse to run inside a container).
+- **ai-admin** (`ai-engkit-admin-v2`): same image, explicit `entrypoint: ["/usr/bin/tini", "--", "/entrypoint.sh"]`, `working_dir: /opt/admin`, `command: bun run /opt/admin/server.ts`. Has its own `healthcheck` (`curl -f http://localhost:8080/healthz`, 30 s interval). Mounts the **host install directory** (`./.env.v2`, `./docker-compose.v2.yml`, `./admin-data-v2` (dir), `./admin-data-v2/upgrade-base.yml` (→ `/opt/ai-engkit/compose-upgrade-base.yml`), `./backups-v2`, `./extensions`) so the Admin UI upgrade path can rewrite them — these file-level binds only resolve when Compose runs **on the Docker host** (`install-v2.sh` / `upgrade-v2.sh` refuse to run inside a container).
 
 ### Service Dependencies
 
@@ -180,7 +180,6 @@ graph TB
 | Git Config | `GET /api/git/config`, `PUT /api/git/config` | Git identity and credential management |
 | SSH Keys | `GET /api/ssh/keys`, `POST /api/ssh/keys` | SSH key generation and public key display |
 | Secrets | secrets routes | Password updates (reports activation status) |
-| Docker Compose | `POST /api/compose/up`, `POST /api/compose/down` | Docker compose lifecycle (DooD mode) |
 | DB Maintenance / Health | db-maintenance + db-health routes | OpenCode database maintenance with SSE progress |
 | Retention Policy | retention-policy routes | Backup retention management |
 | Agent Models | agent-models routes | List/set the active agent model |
@@ -562,7 +561,6 @@ graph TB
         VOL_LC_DATA["lean-ctx-data-v2<br/>Vector index / knowledge base"]
         VOL_LC_STATE["lean-ctx-state-v2<br/>Event logs"]
         VOL_LC_CONF["lean-ctx-config-v2<br/>lean-ctx config"]
-        VOL_OC_CACHE["opencode-cache-v2<br/>opencode cache"]
     end
 
     subgraph "Container Paths"
@@ -601,7 +599,7 @@ graph TB
     style VOL_GLAB fill:#e8f5e9
 ```
 
-The ai-admin sidecar additionally bind-mounts the **host install directory** (not volumes): `./.env.v2`, `./docker-compose.v2.yml`, `./admin-data-v2`, `./backups-v2` (rw), `./extensions` (ro). The V2 dev stack is volume-only (incl. `admin-data-v2dev`) and has no host file binds.
+The ai-admin sidecar additionally bind-mounts the **host install directory** (not volumes): `./.env.v2`, `./docker-compose.v2.yml`, `./admin-data-v2`, `./backups-v2` (rw), `./extensions` (ro). The V2 dev stack's `ai-dev` is bind-free (apart from the Docker socket); its `ai-admin` keeps two host binds (`./admin-data/upgrade-base.yml`, `./extensions`) so overlay validation renders against real files.
 
 ### Persistence Strategy
 

@@ -76,26 +76,28 @@ git clone https://github.com/YOUR_USERNAME/ai-engkit.git
 cd ai-engkit
 git remote add upstream https://github.com/tryweb/ai-engkit.git
 git checkout -b feature/your-change
-
-cp .env.example .env
 ```
+
+No env file is needed for the dev stack (its `env_file` entries are
+`required: false`; ports default to 8003/8083). `.env.v2` is only for
+production installs via `install-v2.sh`.
 
 ### Start the development environment
 
 ```bash
-docker compose -p dev -f docker-compose.dev.yml build --no-cache
-docker compose -p dev -f docker-compose.dev.yml up -d
+docker compose -f docker-compose.v2.dev.yml build --no-cache
+docker compose -f docker-compose.v2.dev.yml up -d
 ```
 
-The development Compose file declares project name `dev`, but keep the explicit
-`-p dev -f docker-compose.dev.yml` flags for every build, start, stop, restart,
-exec, and inspection command. Never run an unscoped `docker compose` command
+The V2 development Compose file pins project name `v2dev` (production pins
+`v2`), so no `-p` flag is needed — but always pass the explicit
+`-f docker-compose.v2.dev.yml`. Never run an unscoped `docker compose` command
 from this checkout: in DooD mode it can resolve to the production project.
 
 ### Verify the environment
 
 ```bash
-docker compose -p dev -f docker-compose.dev.yml ps
+docker compose -f docker-compose.v2.dev.yml ps
 ./test/run-tests.sh
 ```
 

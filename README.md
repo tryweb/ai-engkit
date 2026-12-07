@@ -25,7 +25,7 @@ This branch (`v2`) is the V2 release line: native OpenCode 2 agent runtime with 
 Before installing, have:
 
 - Docker Engine with Docker Compose V2
-- At least 2 CPU cores, 4 GB RAM, and 30 GB free disk space (8 GB RAM and 100 GB disk recommended)
+- At least 2 CPU cores, 2 GB RAM (4 GB recommended), and 30 GB free disk space (5 GB minimum for upgrades)
 - An AVX2-capable CPU, required by the OpenCode runtime
 
 > **Security warning:** AI-EngKit mounts the Docker socket so agents and the Admin Dashboard can manage sibling containers. This is a high-trust capability, not a security sandbox. Keep the dashboard and services on a trusted network, change all passwords, and read [SECURITY.md](./SECURITY.md) before exposing anything beyond localhost.
@@ -67,7 +67,7 @@ Port map across lines (V2 coexists on one host with V1):
 
 ### Admin Dashboard
 
-The `ai-admin-v2` service runs as a separate service from the main `ai-engkit-v2` container, using the same image and shared operational volumes. No separate Admin image is required.
+The `ai-admin` service (container `ai-engkit-admin-v2`) runs as a separate service from the main `ai-dev` service (container `ai-engkit-v2`), using the same image and shared operational volumes. No separate Admin image is required.
 
 It provides:
 
@@ -156,8 +156,8 @@ Copy `.env.v2.example` to `.env.v2` when configuring a checkout manually. The in
 | `WORKSPACE_PATH` | named volume | Set an absolute host path for a bind-mounted workspace |
 | `BACKUP_RETENTION` | `5` | Number of upgrade backups to retain |
 | `APT_PACKAGES` | unset | Extra apt packages installed at startup |
-| `BREW_PACKAGES` | unset | Extra Homebrew packages installed at startup |
-| `BUN_PACKAGES` | unset | Extra global bun packages installed at startup |
+| `BREW_PACKAGES` | `"go"` in example | Extra Homebrew packages installed at startup |
+| `BUN_PACKAGES` | `pyright @biomejs/biome @biomejs/cli-linux-x64 typescript@5.8.3` in example | Extra global bun packages installed at startup |
 | `CENTER_URL` | unset | WebSocket URL for center-agent remote management |
 | `CENTER_TOKEN` | unset | Registration token for center authentication |
 

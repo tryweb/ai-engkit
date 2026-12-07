@@ -97,17 +97,16 @@ git remote add upstream https://github.com/tryweb/ai-engkit.git
 # 3. 建立功能分支
 git checkout -b feature/your-feature-name
 
-# 4. 設定環境變數
-cp .env.example .env
-# 編輯 .env 進行必要設定
+# 4. 開發環境不需要 env 檔（`env_file` 皆為 `required: false`，
+#    端口預設 8003/8083）。`.env.v2` 只給 production 安裝用。
 
 # 5. 啟動開發環境
-docker compose -p dev -f docker-compose.dev.yml build --no-cache
-docker compose -p dev -f docker-compose.dev.yml up -d
+docker compose -f docker-compose.v2.dev.yml build --no-cache
+docker compose -f docker-compose.v2.dev.yml up -d
 
 # 6. 確認服務運行
-docker compose -p dev -f docker-compose.dev.yml ps
-curl http://localhost:8000/health
+docker compose -f docker-compose.v2.dev.yml ps
+curl http://localhost:8003/
 ```
 
 ### 開發工作流程
@@ -115,16 +114,16 @@ curl http://localhost:8000/health
 ```bash
 # 拉取最新變更
 git fetch upstream
-git rebase upstream/main
+git rebase upstream/v2
 
 # 執行測試
 ./test/run-tests.sh
 
 # 查看容器日誌
-docker compose -p dev -f docker-compose.dev.yml logs -f ai-dev
+docker compose -f docker-compose.v2.dev.yml logs -f ai-dev
 
 # 進入容器調試
-docker compose -p dev -f docker-compose.dev.yml exec ai-dev bash
+docker compose -f docker-compose.v2.dev.yml exec ai-dev bash
 ```
 
 ## 提交 Issue

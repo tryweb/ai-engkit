@@ -59,7 +59,7 @@ Example:
 services:
   ai-dev:
     ports:
-      - "127.0.0.1:${CHAMBER_PORT:-8000}:3000"
+      - "127.0.0.1:${CHAMBER_V2_PORT:-8002}:3000"
 ```
 
 ### 3. Treat Docker socket access as privileged
