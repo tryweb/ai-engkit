@@ -1,6 +1,27 @@
 ## [Unreleased]
 
 
+## [2.0.39] - 2026-12-08
+
+### Added
+- One-click rollback: `upgrade-v2.sh --rollback [backup-dir]` restores compose/env/upgrade-base (+ OpenChamber settings into the container with ai-dev restart), snapshots the broken state first, defaults to the latest `backup_v2_*`; manual 3-step procedure remains documented as fallback
+- `upgrade-v2.sh --help` usage text (previously an unknown flag fell through into a full upgrade)
+- `test/test-upgrade-rollback-e2e.sh`: 17 assertions covering the manual procedure and the `--rollback` flag (missing-dir safety, snapshot-first, settings restore, latest-backup selection)
+- `trial/README.md` marks the Phase A/B experiment docs SUPERSEDED (read-only provenance, normative contracts live in `openspec/specs/`)
+
+### Fixed
+- `test/test-full.sh` pointed at the deleted V1 `docker-compose.dev.yml` (false-green via `|| true`); now uses `docker-compose.v2.dev.yml` and reuses a live v2dev stack instead of colliding on hardcoded container names
+- `test/run-tests.sh` project gate rejected the `v2dev` Compose project; V2-expects-empty plugin list no longer fails; lazily-generated `models.json` is SKIP instead of FAIL; `opencode mcp list` gets one retry against async MCP startup
+- `entrypoint.d/02-init-config.sh`: empty-output `lean-ctx config validate` crash (e.g. SIGSEGV) is now "cannot determine" (return 2) instead of triggering a config-wiping reseed
+- `entrypoint.d/02-init-config.test.sh` sandbox uses a file copy instead of a symlink (works around the validator crash above)
+- Removed stale gitignored root `AGENTS.md` (Oct 29 leftover, missing the authority block, nothing regenerates it)
+- Upstream report: lean-ctx `config validate` segfaults (exit 139, silent) on symlinked `config.toml` — filed as yvgude/lean-ctx#2309
+
+### Verified
+- `test-full.sh` (reuse mode): 116 passed, 0 failed, 1 skipped
+- `docker-compose.v2.dev.yml build --no-cache`: 50/50 layers clean
+
+
 ## [2.0.38] - 2026-12-07
 
 ### Added
