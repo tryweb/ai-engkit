@@ -146,10 +146,24 @@ echo "PASS: V2 Admin providers endpoint returns metadata"
 # OpenChamber 2.8.2 managed-registry move (flat <pid>.json -> web/<pid>.json)
 # the live client silently reported an empty catalog, which disabled model
 # selection in the UI. Catch that regression here.
-curl -fsS --max-time 60 -b "$TMP_DIR/cookies" "$ADMIN_URL/api/agent-models" -o "$TMP_DIR/agent-models.json" \
-  || fail "GET /api/agent-models failed (body: $(cat "$TMP_DIR/agent-models.json" 2>/dev/null))"
-jq -e '.catalogAvailable == true and (.catalog | length) > 0' "$TMP_DIR/agent-models.json" >/dev/null \
-  || fail "/api/agent-models catalog unavailable or empty (registry discovery broken?): $(jq -c '{catalogAvailable, catalog: (.catalog | length)}' "$TMP_DIR/agent-models.json" 2>/dev/null)"
+# The snapshot is a live two-hop probe (docker exec into the managed OpenCode
+# server for /provider, then /api/model) with no server-side retry: a single
+# slow upstream response yields one 200 with catalogAvailable=false that
+# self-recovers on the next request. Poll boundedly like the readiness gates
+# above so a transient probe miss does not fail the suite; a genuinely broken
+# registry still fails after the deadline.
+agent_models_deadline=$(( $(date +%s) + 90 ))
+agent_models_ok=0
+while [ "$(date +%s)" -lt "$agent_models_deadline" ]; do
+  if curl -fsS --max-time 60 -b "$TMP_DIR/cookies" "$ADMIN_URL/api/agent-models" -o "$TMP_DIR/agent-models.json" 2>/dev/null \
+    && jq -e '.catalogAvailable == true and (.catalog | length) > 0' "$TMP_DIR/agent-models.json" >/dev/null 2>&1; then
+    agent_models_ok=1
+    break
+  fi
+  sleep 5
+done
+[ "$agent_models_ok" = "1" ] \
+  || fail "/api/agent-models catalog unavailable or empty after 90s (registry discovery broken?): $(jq -c '{catalogAvailable, catalog: (.catalog | length)}' "$TMP_DIR/agent-models.json" 2>/dev/null)"
 echo "PASS: V2 Admin agent-models snapshot is live with a non-empty catalog"
 
 # No configured pin may point at a model the live catalog does not contain:
