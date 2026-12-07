@@ -134,6 +134,29 @@ stack is `docker-compose.v2.dev.yml` (builds locally, ports 8003/8083). The V2
 line never shares state with V1 — the upgrade refuses a V1 directory and warns
 on V1 volumes.
 
+The installer also fetches `upgrade-v2.sh` and a `Makefile` into the install
+directory. For day-to-day host maintenance, use the Makefile — it wraps the
+required flags, since bare `docker compose …` commands do not match the V2
+file names (`no configuration file provided`, or a silent misconfiguration
+that misses `.env.v2`):
+
+```bash
+cd /opt/ai-engkit
+make            # list all maintenance targets
+make ps         # container status
+make status     # chamber + admin health
+make logs SVC=ai-admin   # follow logs (SVC=ai-dev for the workspace container)
+make up         # recreate after editing .env.v2 (restart alone does NOT re-read env)
+make upgrade    # formal upgrade: backup -> update -> recreate
+make rollback   # one-click rollback to the latest backup_v2_* (snapshots current state first)
+```
+
+`./upgrade-v2.sh --rollback [backup-dir]` restores compose/env/upgrade-base
+plus OpenChamber settings and recreates the services; the pre-rollback state
+is preserved in a new snapshot directory. This replaces the manual
+copy-back procedure for V2. (Note: `.env.v2` starts with a dot — use `ls -la`
+to see it.)
+
 ## Configuration
 
 Copy `.env.example` to `.env` when configuring a checkout manually. The installer normally creates it for you. The optional package variables below can be added to `.env` even when they are not present in the example file.
