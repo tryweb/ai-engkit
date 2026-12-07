@@ -1,6 +1,16 @@
 ## [Unreleased]
 
 
+## [1.26.5] - 2026-12-07
+
+### Added
+- Bump glab 1.134.0 → 1.135.0, gh 2.106.0 → 2.106.1, lean-ctx 3.12.11 → 3.12.14
+
+### Changed
+- Upgrade GitHub CLI from 2.106.0 to 2.106.1.
+- Upgrade GitLab CLI from 1.134.0 to 1.135.0.
+- Upgrade lean-ctx from 3.12.11 to 3.12.14.
+
 ## [1.26.4] - 2026-12-03
 
 ### Added
@@ -2571,7 +2581,7 @@
 
 ## Format
 
-[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v1.26.4...HEAD
+[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v1.26.5...HEAD
 [0.3.0]: https://github.com/tryweb/ai-engkit/releases/tag/v0.3.0
 [0.3.3]: https://github.com/tryweb/ai-engkit/compare/v0.3.0...v0.3.3
 [0.5.0]: https://github.com/tryweb/ai-engkit/compare/v0.3.3...v0.5.0
@@ -2783,3 +2793,4 @@
 [1.26.2]: https://github.com/tryweb/ai-engkit/compare/v1.26.1...v1.26.2
 [1.26.3]: https://github.com/tryweb/ai-engkit/compare/v1.26.2...v1.26.3
 [1.26.4]: https://github.com/tryweb/ai-engkit/compare/v1.26.3...v1.26.4
+[1.26.5]: https://github.com/tryweb/ai-engkit/compare/v1.26.4...v1.26.5
