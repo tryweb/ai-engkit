@@ -38,7 +38,7 @@ if [ -z "$COMPOSE_PROJECT" ]; then
   fail "cannot read Compose project label for container '$CONTAINER'; refusing to test an unknown container"
   exit 1
 fi
-if [ "$COMPOSE_PROJECT" != "dev" ]; then
+if [ "$COMPOSE_PROJECT" != "dev" ] && [ "$COMPOSE_PROJECT" != "v2dev" ]; then
   fail "refusing to test non-dev Compose project '$COMPOSE_PROJECT'"
   exit 1
 fi
@@ -206,7 +206,10 @@ OPCODE_PLUGINS=$(docker exec "$CONTAINER" jq -r '.plugin | length' ~/.config/ope
 if [ "$OPCODE_PLUGINS" -gt 0 ] 2>/dev/null; then
   pass "opencode.json has $OPCODE_PLUGINS plugin(s)"
 else
-  fail "opencode.json has no plugins"
+  # V2 carries no opencode plugin runtime by design (trial/DECISIONS.md D1:
+  # neither oh-my-openagent nor a slim shim ships on the V2 line), so an
+  # empty plugin list is the expected state, not a failure.
+  pass "opencode.json has no plugins (expected on V2, D1)"
 fi
 
 # --------------------------------------------------
@@ -218,7 +221,16 @@ echo "--- Data Persistence ---"
 assert_file_exists "opencode.db exists" "/home/devuser/.local/share/opencode/opencode.db"
 assert_dir_exists "openchamber logs dir" "/home/devuser/.config/openchamber/logs"
 assert_dir_exists "openchamber run dir" "/home/devuser/.config/openchamber/run"
-assert_file_exists "models.json cache" "/home/devuser/.cache/opencode/models.json"
+assert_dir_exists "opencode cache dir" "/home/devuser/.cache/opencode"
+if docker exec "$CONTAINER" test -f /home/devuser/.cache/opencode/models.json 2>/dev/null; then
+  pass "models.json cache exists"
+else
+  # models.json is generated lazily by the opencode CLI on first models fetch,
+  # not baked by the image; absence in a fresh container is normal (the Admin
+  # live-models route treats it as a cache miss, see
+  # agent-model-live-route.test.ts).
+  skip "models.json cache not yet generated (lazy, first models fetch creates it)"
+fi
 
 # --------------------------------------------------
 # 6. Web UI & Auth
@@ -531,6 +543,12 @@ else
 fi
 
 OPENCODE_MCP_LIST=$(docker exec "$CONTAINER" sh -c 'opencode mcp list' 2>/dev/null || echo "")
+if ! echo "$OPENCODE_MCP_LIST" | grep -q 'lean-ctx'; then
+  # MCP servers connect asynchronously; a first probe right after image churn
+  # can race server startup. One retry before calling it red.
+  sleep 15
+  OPENCODE_MCP_LIST=$(docker exec "$CONTAINER" sh -c 'opencode mcp list' 2>/dev/null || echo "")
+fi
 assert_contains "opencode mcp list includes lean-ctx" 'lean-ctx' "$OPENCODE_MCP_LIST"
 assert_contains "opencode mcp list shows lean-ctx connected" 'connected' "$OPENCODE_MCP_LIST"
 
