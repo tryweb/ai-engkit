@@ -232,6 +232,68 @@ assert_lite_config_is_valid_and_idempotent() {
   rm -rf "$root"
 }
 
+run_is_malformed() {
+  # Source only leanctx_runtime_config_is_malformed() and invoke it once,
+  # reporting its exit code. Used with a fake lean-ctx on PATH.
+  local root="$1" malformed_source="$root/malformed.sh"
+  sed -n '/^leanctx_runtime_config_is_malformed()/,/^}/p' "$ENTRYPOINT_FILE" > "$malformed_source"
+  printf '%s\n' 'leanctx_runtime_config_is_malformed' >> "$malformed_source"
+  LEANCTX_RUNTIME_CONFIG="$root/config.toml" bash "$malformed_source" >/dev/null 2>&1
+}
+
+make_crashing_leanctx() {
+  # Fake lean-ctx that dies like the 3.12.14 symlink segfault (exit 139, no
+  # output), or prints a genuine validation error when FAKE_VALIDATE_MODE=error.
+  local dir="$1"
+  mkdir -p "$dir"
+  cat > "$dir/lean-ctx" <<'FAKE_LEANCTX'
+#!/usr/bin/env bash
+if [ "${FAKE_VALIDATE_MODE:-crash}" = "error" ]; then
+  echo "error: invalid value for key" >&2
+  exit 1
+fi
+exit 139
+FAKE_LEANCTX
+  chmod +x "$dir/lean-ctx"
+}
+
+assert_crashing_validator_is_inconclusive() {
+  # A validator that crashes with no output must report "cannot determine"
+  # (return 2), never "malformed" (return 0).
+  local root rc=0
+  root="$(mktemp -d)"
+  printf '%s\n' 'compression_level = "lite"' 'graph_index_max_files = 5000' > "$root/config.toml"
+  make_crashing_leanctx "$root/fakebin"
+  PATH="$root/fakebin:$PATH" run_is_malformed "$root" || rc=$?
+  test "$rc" -eq 2
+  rm -rf "$root"
+}
+
+assert_erroring_validator_is_still_malformed() {
+  # A validator failure WITH an error message keeps the old verdict.
+  local root rc=0
+  root="$(mktemp -d)"
+  printf '%s\n' 'compression_level = "lite"' 'graph_index_max_files = 5000' > "$root/config.toml"
+  make_crashing_leanctx "$root/fakebin"
+  FAKE_VALIDATE_MODE=error PATH="$root/fakebin:$PATH" run_is_malformed "$root" || rc=$?
+  test "$rc" -eq 0
+  rm -rf "$root"
+}
+
+assert_crashing_validator_does_not_trigger_reseed() {
+  # End to end through ensure: no .malformed.* backup, config untouched.
+  local root
+  root="$(mktemp -d)"
+  printf '%s\n' 'compression_level = "off"' > "$root/default.toml"
+  printf '%s\n' 'compression_level = "lite"' > "$root/config.toml"
+  cp "$root/config.toml" "$root/before.toml"
+  make_crashing_leanctx "$root/fakebin"
+  PATH="$root/fakebin:$PATH" run_ensure "$root"
+  ! compgen -G "$root/config.toml.malformed.*" >/dev/null
+  cmp -s "$root/before.toml" "$root/config.toml"
+  rm -rf "$root"
+}
+
 assert_valid_config_cleans_inert_keys_and_backfills_dotted_baseline_keys() {
   local root
   root="$(mktemp -d)"
@@ -905,6 +967,11 @@ if command -v lean-ctx >/dev/null 2>&1; then
 else
   printf 'lean-ctx not on host; skipping malformed recovery assertion\n' >&2
 fi
+# Validator-crash semantics are self-contained (fake lean-ctx on PATH):
+# a silent crash must not trigger a config-wiping reseed.
+assert_crashing_validator_is_inconclusive
+assert_erroring_validator_is_still_malformed
+assert_crashing_validator_does_not_trigger_reseed
 assert_migration_marker_is_atomic_and_private
 assert_malformed closing-before-opening $'prefix\n<!-- /@ai-engkit -->\nbody\n<!-- @ai-engkit -->\nmanaged\n<!-- /@ai-engkit -->\nsuffix'
 assert_malformed duplicate-opening $'prefix\n<!-- @ai-engkit -->\nfirst\n<!-- @ai-engkit -->\nsecond\n<!-- /@ai-engkit -->\nsuffix'
