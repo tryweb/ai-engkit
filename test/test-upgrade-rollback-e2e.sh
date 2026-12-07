@@ -111,6 +111,138 @@ else
     fail "rollback did not call docker compose up --force-recreate"
 fi
 
+# --- part 2: one-click --rollback flag (live run against a sandbox) ---
+# Exercises upgrade-v2.sh --rollback end to end with a canned fake docker:
+# fixture backup at 2.8.2, broken current state at 2.9.0.
+FLAG_WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK" "$FLAG_WORK"' EXIT
+FLAG_BIN="$FLAG_WORK/bin"
+mkdir -p "$FLAG_BIN"
+export FLAG_DOCKER_LOG="$FLAG_WORK/docker.log"
+touch "$FLAG_DOCKER_LOG"
+
+cat > "$FLAG_BIN/docker" <<'FAKE_DOCKER2'
+#!/usr/bin/env bash
+log="${FLAG_DOCKER_LOG:-/dev/null}"
+case "$*" in
+  *"ps -q ai-dev"*)
+    echo "fake-ai-dev-container"
+    ;;
+  *"--status running"*)
+    printf 'ai-engkit-v2dev\nai-engkit-admin-v2dev\n'
+    ;;
+  *)
+    echo "docker $*" >> "$log"
+    ;;
+esac
+exit 0
+FAKE_DOCKER2
+chmod +x "$FLAG_BIN/docker"
+
+SANDBOX="$FLAG_WORK/sandbox"
+mkdir -p "$SANDBOX"
+cat > "$SANDBOX/docker-compose.v2.yml" <<'YML'
+services:
+  ai-dev:
+    build:
+      args:
+        OPENCHAMBER_VERSION: 2.9.0
+YML
+cat > "$SANDBOX/.env.v2" <<'ENV'
+OPENCHAMBER_VERSION=2.9.0
+BACKUP_RETENTION=5
+ENV
+mkdir -p "$SANDBOX/backup_v2_20261201_000000"
+cat > "$SANDBOX/backup_v2_20261201_000000/docker-compose.v2.yml" <<'YML'
+services:
+  ai-dev:
+    build:
+      args:
+        OPENCHAMBER_VERSION: 2.8.2
+YML
+cat > "$SANDBOX/backup_v2_20261201_000000/.env.v2" <<'ENV'
+OPENCHAMBER_VERSION=2.8.2
+BACKUP_RETENTION=5
+ENV
+printf '%s\n' 'base: true' > "$SANDBOX/backup_v2_20261201_000000/compose-upgrade-base.yml"
+printf '%s\n' '{"theme":"dark"}' > "$SANDBOX/backup_v2_20261201_000000/openchamber-settings.json"
+
+if [ ! -x "$PROJECT_DIR/upgrade-v2.sh" ]; then
+    fail "upgrade-v2.sh is not executable"
+else
+    pass "upgrade-v2.sh is executable"
+fi
+
+# Missing backup dir must fail, not touch anything.
+if (cd "$SANDBOX" && PATH="$FLAG_BIN:$PATH" AI_ENGKIT_SKIP_HOST_CHECK=1 SKIP_SYSTEM_CHECK=1 \
+    UPGRADE_SELF_UPDATED=1 "$PROJECT_DIR/upgrade-v2.sh" --rollback "$SANDBOX/does-not-exist" \
+    >/dev/null 2>&1); then
+    fail "--rollback with missing backup dir should fail"
+else
+    pass "--rollback with missing backup dir fails safely"
+fi
+if grep -q "2\.9\.0" "$SANDBOX/docker-compose.v2.yml"; then
+    pass "failed rollback leaves broken state untouched"
+else
+    fail "failed rollback modified state before validating the backup"
+fi
+
+# Real rollback: explicit dir.
+if (cd "$SANDBOX" && PATH="$FLAG_BIN:$PATH" AI_ENGKIT_SKIP_HOST_CHECK=1 SKIP_SYSTEM_CHECK=1 \
+    UPGRADE_SELF_UPDATED=1 "$PROJECT_DIR/upgrade-v2.sh" --rollback "$SANDBOX/backup_v2_20261201_000000" \
+    > "$FLAG_WORK/rollback-out.log" 2>&1); then
+    pass "--rollback exits 0 on a valid backup"
+else
+    fail "--rollback exits nonzero on a valid backup"
+fi
+if grep -q "2\.8\.2" "$SANDBOX/docker-compose.v2.yml" && grep -q "2\.8\.2" "$SANDBOX/.env.v2"; then
+    pass "--rollback restores 2.8.2 compose + env"
+else
+    fail "--rollback did not restore 2.8.2 pins"
+fi
+if [ -f "$SANDBOX/admin-data-v2/upgrade-base.yml" ] && grep -q "base: true" "$SANDBOX/admin-data-v2/upgrade-base.yml"; then
+    pass "--rollback restores upgrade-base.yml"
+else
+    fail "--rollback did not restore upgrade-base.yml"
+fi
+SNAPS=( "$SANDBOX"/backup_v2_* )
+SNAP_FOUND=0
+for s in "${SNAPS[@]}"; do
+    [ -d "$s" ] || continue
+    if [ "$s" != "$SANDBOX/backup_v2_20261201_000000" ] && grep -q "2\.9\.0" "$s/docker-compose.v2.yml" 2>/dev/null; then
+        SNAP_FOUND=1
+    fi
+done
+if [ "$SNAP_FOUND" -eq 1 ]; then
+    pass "--rollback snapshots broken state before restoring"
+else
+    fail "--rollback did not snapshot broken state first"
+fi
+if grep -Fq "up -d --force-recreate" "$FLAG_DOCKER_LOG"; then
+    pass "--rollback force-recreates services"
+else
+    fail "--rollback did not recreate services"
+fi
+if grep -Fq "openchamber-settings.json" "$FLAG_DOCKER_LOG" && grep -Fq "restart ai-dev" "$FLAG_DOCKER_LOG"; then
+    pass "--rollback restores settings into the container and restarts ai-dev"
+else
+    fail "--rollback did not restore container settings"
+fi
+
+# No-arg form picks the latest backup.
+mkdir -p "$SANDBOX/backup_v2_20261209_000000"
+cp "$SANDBOX/backup_v2_20261201_000000/docker-compose.v2.yml" "$SANDBOX/backup_v2_20261209_000000/docker-compose.v2.yml"
+cp "$SANDBOX/backup_v2_20261201_000000/.env.v2" "$SANDBOX/backup_v2_20261209_000000/.env.v2"
+sed -i 's/2\.8\.2/2.9.0/' "$SANDBOX/docker-compose.v2.yml" "$SANDBOX/.env.v2"
+if (cd "$SANDBOX" && PATH="$FLAG_BIN:$PATH" AI_ENGKIT_SKIP_HOST_CHECK=1 SKIP_SYSTEM_CHECK=1 \
+    UPGRADE_SELF_UPDATED=1 "$PROJECT_DIR/upgrade-v2.sh" --rollback \
+    > "$FLAG_WORK/rollback-latest.log" 2>&1) \
+    && grep -Fq "backup_v2_20261209_000000" "$FLAG_WORK/rollback-latest.log"; then
+    pass "--rollback without args uses the latest backup"
+else
+    fail "--rollback without args did not use the latest backup"
+fi
+
 echo ""
 echo -e "PASS: $PASS  FAIL: $FAIL"
 [ "$FAIL" -eq 0 ]

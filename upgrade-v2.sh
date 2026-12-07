@@ -146,6 +146,10 @@ check_docker() {
 # DECISIONS D2: refuse to run a V2 upgrade in a V1 directory, and warn if V1
 # volumes exist on the host (V2 must never read or clobber V1 state).
 guard_line() {
+    # $1 = 1 to also require bind-source files to already exist (upgrade
+    # path). Rollback passes 0: it restores the files from backup first and
+    # verifies afterwards, so a broken current state must not fail the guard.
+    local require_exist="${1:-1}"
     header "3. Verifying a V2 installation"
     if [ ! -f "$COMPOSE_FILE" ]; then
         if [ -f "docker-compose.yml" ]; then
@@ -160,7 +164,7 @@ guard_line() {
         warn "V1 volumes detected on this host; the V2 line uses disjoint -v2 volumes and never shares state with V1."
     fi
     ok "V2 installation detected ($COMPOSE_FILE)"
-    verify_bind_sources 1
+    verify_bind_sources "$require_exist"
 }
 
 backup_files() {
@@ -227,6 +231,17 @@ merge_env() {
     [ "$added" -gt 0 ] && ok "Merged $added new settings" || ok "$ENV_FILE already has all settings"
 }
 
+wait_healthy() {
+    local i
+    for i in $(seq 1 30); do
+        if [ "$(dc ps --status running --format '{{.Name}}' 2>/dev/null | wc -l)" -ge 2 ]; then
+            ok "V2 services running"; return 0
+        fi
+        [ "$i" -eq 30 ] && warn "Services did not report running within 60s; check 'docker compose ps'"
+        sleep 2
+    done
+}
+
 apply() {
     header "7. Pulling and Recreating"
     echo "  docker compose --env-file $ENV_FILE -f $COMPOSE_FILE pull"
@@ -234,14 +249,74 @@ apply() {
     echo "  docker compose ... up -d --force-recreate"
     dc up -d --force-recreate || fail "Container startup failed; check 'docker compose ps'"
 
-    local i
-    for i in $(seq 1 30); do
-        if [ "$(dc ps --status running --format '{{.Name}}' 2>/dev/null | wc -l)" -ge 2 ]; then
-            ok "V2 services running"; break
+    wait_healthy
+}
+
+# One-click rollback to a previous backup (created by backup_files).
+# Snapshots the current (possibly broken) state first, so rollback never
+# destroys evidence. Usage: upgrade-v2.sh --rollback [backup-dir]
+# (backup-dir defaults to the latest backup_v2_* directory).
+rollback() {
+    header "4. Restoring Backup"
+    local backup_dir="${1:-}"
+    if [ -z "$backup_dir" ]; then
+        backup_dir=$(find . -maxdepth 1 -type d -name "${BACKUP_PREFIX}*" 2>/dev/null | sort | tail -1 || true)
+        [ -n "$backup_dir" ] || fail "No ${BACKUP_PREFIX}* backup directory found; pass one explicitly: $0 --rollback <backup-dir>"
+        info "Using latest backup: $backup_dir"
+    fi
+    [ -d "$backup_dir" ] || fail "Backup directory not found: $backup_dir"
+
+    # Snapshot current state before touching anything.
+    local snap
+    snap=$(backup_files | tail -1)
+    info "Pre-rollback snapshot: $snap"
+
+    local restored=0
+    if [ -f "${backup_dir}/${COMPOSE_FILE}" ]; then
+        cp "${backup_dir}/${COMPOSE_FILE}" "$COMPOSE_FILE"
+        ok "${backup_dir}/${COMPOSE_FILE} → ${COMPOSE_FILE}"
+        restored=$((restored + 1))
+    else
+        warn "Backup has no ${COMPOSE_FILE}; keeping current file"
+    fi
+    if [ -f "${backup_dir}/${ENV_FILE}" ]; then
+        cp "${backup_dir}/${ENV_FILE}" "$ENV_FILE"; chmod 600 "$ENV_FILE"
+        ok "${backup_dir}/${ENV_FILE} → ${ENV_FILE}"
+        restored=$((restored + 1))
+    else
+        warn "Backup has no ${ENV_FILE}; keeping current file"
+    fi
+    if [ -f "${backup_dir}/compose-upgrade-base.yml" ]; then
+        mkdir -p "$ADMIN_DATA_DIR"
+        cp "${backup_dir}/compose-upgrade-base.yml" "./${ADMIN_DATA_DIR}/upgrade-base.yml"
+        ok "compose-upgrade-base.yml → ./${ADMIN_DATA_DIR}/upgrade-base.yml"
+        restored=$((restored + 1))
+    fi
+    [ "$restored" -gt 0 ] || fail "Backup $backup_dir holds nothing restorable"
+    verify_bind_sources 1
+
+    header "5. Recreating Services From Backup"
+    dc up -d --force-recreate || fail "Container startup failed; pre-rollback state is preserved in $snap"
+    wait_healthy
+
+    # Best-effort OpenChamber settings restore (read at container startup, so
+    # the service restarts to pick the restored file up).
+    local dev_ref
+    dev_ref=$(dc ps -q ai-dev 2>/dev/null | head -1 || true)
+    if [ -f "${backup_dir}/openchamber-settings.json" ] && [ -n "$dev_ref" ]; then
+        if docker cp "${backup_dir}/openchamber-settings.json" "${dev_ref}:/home/devuser/.config/openchamber/settings.json" 2>/dev/null; then
+            ok "OpenChamber settings restored; restarting ai-dev to apply"
+            dc restart ai-dev 2>/dev/null || warn "ai-dev restart failed; restart it manually to apply restored settings"
+        else
+            warn "Could not restore OpenChamber settings into the container"
         fi
-        [ "$i" -eq 30 ] && warn "Services did not report running within 60s; check 'docker compose ps'"
-        sleep 2
-    done
+    fi
+
+    retention "$snap"
+
+    header "Rollback complete"
+    echo -e "  Restored from: ${BOLD}${backup_dir}${NC}"
+    echo -e "  Pre-rollback snapshot (previous state preserved): ${BOLD}${snap}${NC}"
 }
 
 retention() {
@@ -276,6 +351,27 @@ self_update() {
 }
 
 main() {
+    case "${1:-}" in
+        -h|--help)
+            echo "Usage: $SELF_NAME [--rollback [backup-dir]]"
+            echo
+            echo "  (no args)            backup, update $COMPOSE_FILE, merge $ENV_FILE, recreate"
+            echo "  --rollback [dir]     restore compose/env/upgrade-base (+settings) from"
+            echo "                       backup dir (default: latest ${BACKUP_PREFIX}*), recreate."
+            echo "                       Snapshots current state first; never destroys evidence."
+            return 0
+            ;;
+        --rollback)
+            echo -e "${BOLD}AI-EngKit — V2 line rollback${NC}"
+            require_host
+            self_update "$@"
+            check_system
+            check_docker
+            guard_line 0
+            rollback "${2:-}"
+            return 0
+            ;;
+    esac
     echo -e "${BOLD}AI-EngKit — V2 line upgrade${NC}"
     require_host
     self_update "$@"
@@ -292,7 +388,7 @@ main() {
     header "Upgrade complete"
     echo -e "  Backup directory: ${BOLD}${backup_dir}${NC}"
     echo
-    echo -e "  ${BOLD}Rollback:${NC}"
+    echo -e "  ${BOLD}Rollback:${NC} $0 --rollback ${backup_dir}  (or manually:)"
     echo "     cp ${backup_dir}/${COMPOSE_FILE} ${COMPOSE_FILE}"
     echo "     cp ${backup_dir}/${ENV_FILE} ${ENV_FILE}"
     echo "     docker compose --env-file ${ENV_FILE} -f ${COMPOSE_FILE} up -d --force-recreate"
