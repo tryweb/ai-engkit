@@ -132,6 +132,15 @@ export function parseHostMaintenancePolicyJSON(text: string): HostMaintenancePol
     const backfilled: Record<string, unknown> = { ...rec };
     if (!("dailyRunAt" in rec)) backfilled.dailyRunAt = DEFAULT_HOST_MAINTENANCE_POLICY.dailyRunAt;
     if (!("protectedTags" in rec)) backfilled.protectedTags = [...DEFAULT_HOST_MAINTENANCE_POLICY.protectedTags];
+    // Migrate V1 byte-based watermarks (watermarkWarnBytes /
+    // watermarkCritBytes) to GB numbers. V1 files carried over by
+    // upgrade.sh --to-v2 otherwise fail validation as malformed.
+    if (!("watermarkWarnGb" in rec) && typeof rec["watermarkWarnBytes"] === "number") {
+      backfilled.watermarkWarnGb = (rec["watermarkWarnBytes"] as number) / 2 ** 30;
+    }
+    if (!("watermarkCritGb" in rec) && typeof rec["watermarkCritBytes"] === "number") {
+      backfilled.watermarkCritGb = (rec["watermarkCritBytes"] as number) / 2 ** 30;
+    }
     const result = validateHostMaintenancePolicy(backfilled);
     if (!result.ok) return null;
     return result.value;
@@ -153,6 +162,13 @@ export function readHostMaintenancePolicyFrom(filePath: string): HostMaintenance
     const normalized: Record<string, unknown> = { ...rec };
     if (!("dailyRunAt" in rec)) normalized.dailyRunAt = DEFAULT_HOST_MAINTENANCE_POLICY.dailyRunAt;
     if (!("protectedTags" in rec)) normalized.protectedTags = [...DEFAULT_HOST_MAINTENANCE_POLICY.protectedTags];
+    // Same V1 byte-watermark migration as parseHostMaintenancePolicyJSON.
+    if (!("watermarkWarnGb" in rec) && typeof rec["watermarkWarnBytes"] === "number") {
+      normalized.watermarkWarnGb = (rec["watermarkWarnBytes"] as number) / 2 ** 30;
+    }
+    if (!("watermarkCritGb" in rec) && typeof rec["watermarkCritBytes"] === "number") {
+      normalized.watermarkCritGb = (rec["watermarkCritBytes"] as number) / 2 ** 30;
+    }
     const result = validateHostMaintenancePolicy(normalized);
     if (!result.ok) {
       throw new Error("Host maintenance policy is malformed");

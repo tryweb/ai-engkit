@@ -114,3 +114,53 @@ describe("host maintenance policy persistence", () => {
     expect(parseHostMaintenancePolicyJSON(JSON.stringify({ enabled: "yes" }))).toBeNull();
   });
 });
+
+describe("V1 byte-watermark migration", () => {
+  test("parse helper converts watermark bytes to GB", () => {
+    const v1file = {
+      enabled: true,
+      dailyRunAt: "03:30",
+      builderKeepStorageGb: 5,
+      keepAiEngkitVersions: 2,
+      watermarkWarnBytes: 10737418240,
+      watermarkCritBytes: 8589934592,
+      protectedTags: ["postgres:16-alpine"],
+    };
+    const parsed = parseHostMaintenancePolicyJSON(JSON.stringify(v1file));
+    expect(parsed).not.toBeNull();
+    expect(parsed!.watermarkWarnGb).toBe(10);
+    expect(parsed!.watermarkCritGb).toBe(8);
+  });
+
+  test("reader converts watermark bytes to GB", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hm-bytes-"));
+    try {
+      const fp = join(dir, "host-maintenance-policy.json");
+      writeFileSync(
+        fp,
+        JSON.stringify({
+          enabled: true,
+          dailyRunAt: "03:30",
+          builderKeepStorageGb: 5,
+          keepAiEngkitVersions: 2,
+          watermarkWarnBytes: 10737418240,
+          watermarkCritBytes: 8589934592,
+          protectedTags: [],
+        }),
+      );
+      const policy = readHostMaintenancePolicyFrom(fp);
+      expect(policy.watermarkWarnGb).toBe(10);
+      expect(policy.watermarkCritGb).toBe(8);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("explicit Gb values win over byte fields", () => {
+    const parsed = parseHostMaintenancePolicyJSON(
+      JSON.stringify({ ...VALID, watermarkWarnBytes: 1073741824, watermarkCritBytes: 1073741824 }),
+    );
+    expect(parsed).not.toBeNull();
+    expect(parsed!.watermarkWarnGb).toBe(VALID.watermarkWarnGb);
+  });
+});
