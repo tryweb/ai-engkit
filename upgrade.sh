@@ -113,6 +113,43 @@ dc() {
     fi
 }
 
+# Snapshot opencode.db to a host destination path (WAL-safe).
+# Prefers the live ai-dev exec path; falls back to a helper container
+# (the V2 image ships sqlite3) that first copies the DB files read-only
+# into a scratch volume, so the V1 volume is never mounted writable and
+# the snapshot works even when ai-dev lacks sqlite3 or is stopped.
+# Prints nothing; returns 0 on success with $1 written (mode 600).
+db_snapshot_to() {
+    local dest="$1" dev_ref db_tmp vol scratch
+    dev_ref=$(docker compose ps -q ai-dev 2>/dev/null | head -1 || true)
+    dev_ref="${dev_ref:-ai-engkit}"
+    db_tmp="opencode.db.snap.$(date +%Y%m%d_%H%M%S)"
+    if [ -n "$dev_ref" ] \
+        && docker exec "$dev_ref" test -f /home/devuser/.local/share/opencode/opencode.db >/dev/null 2>&1 \
+        && docker exec "$dev_ref" sqlite3 /home/devuser/.local/share/opencode/opencode.db ".backup '/tmp/${db_tmp}'" >/dev/null 2>&1 \
+        && docker cp "${dev_ref}:/tmp/${db_tmp}" "$dest" >/dev/null 2>&1; then
+        docker exec "$dev_ref" rm -f "/tmp/${db_tmp}" >/dev/null 2>&1 || true
+        chmod 600 "$dest"
+        return 0
+    fi
+    docker exec "$dev_ref" rm -f "/tmp/${db_tmp}" >/dev/null 2>&1 || true
+    vol="${V1_VOL_PREFIX:-ai-engkit}_opencode-data"
+    scratch="dbsnap-$(date +%Y%m%d%H%M%S)"
+    docker volume inspect "$vol" >/dev/null 2>&1 || return 1
+    docker volume create "$scratch" >/dev/null 2>&1 || return 1
+    if docker run --rm -v "${vol}:/s:ro" -v "${scratch}:/d" alpine sh -c "cp /s/opencode.db /d/opencode.db && cp /s/opencode.db-wal /d/opencode.db-wal 2>/dev/null; cp /s/opencode.db-shm /d/opencode.db-shm 2>/dev/null; true" >/dev/null 2>&1 \
+        && docker run --rm --user 0:0 -v "${scratch}:/d" -v "$(dirname "$dest"):/o" "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" sqlite3 /d/opencode.db ".backup '/o/${db_tmp}'" >/dev/null 2>&1 \
+        && [ -s "$(dirname "$dest")/${db_tmp}" ] \
+        && mv "$(dirname "$dest")/${db_tmp}" "$dest"; then
+        chmod 600 "$dest"
+        docker volume rm "$scratch" >/dev/null 2>&1 || true
+        return 0
+    fi
+    rm -f "$(dirname "$dest")/${db_tmp}" 2>/dev/null || true
+    docker volume rm "$scratch" >/dev/null 2>&1 || true
+    return 1
+}
+
 # ──────────────────────────────────────────────────────────
 # System requirement checks (shared with install.sh)
 # ──────────────────────────────────────────────────────────
@@ -272,17 +309,11 @@ backup_files() {
     # A raw cp of the live main file while opencode writes would be
     # inconsistent; without this snapshot a V2 binary could boot on a
     # migrated database. Best-effort: never fails the upgrade.
-    local db_tmp="opencode.db.backup.${TIMESTAMP}"
-    if [ -n "$dev_ref" ] \
-        && docker exec "$dev_ref" test -f /home/devuser/.local/share/opencode/opencode.db >/dev/null 2>&1 \
-        && docker exec "$dev_ref" sqlite3 /home/devuser/.local/share/opencode/opencode.db ".backup '/tmp/${db_tmp}'" >/dev/null 2>&1 \
-        && docker cp "${dev_ref}:/tmp/${db_tmp}" "${backup_dir}/opencode.db" >/dev/null 2>&1; then
-        chmod 600 "${backup_dir}/opencode.db"
+    if db_snapshot_to "${backup_dir}/opencode.db"; then
         ok "opencode.db backed up (online snapshot)"
     else
         info "opencode.db snapshot skipped (ai-dev not running or sqlite3 unavailable)"
     fi
-    docker exec "$dev_ref" rm -f "/tmp/${db_tmp}" >/dev/null 2>&1 || true
 
     # ── Prune old backups per retention setting ──
     local retention
@@ -928,12 +959,14 @@ check_v2_target() {
         failures=$((failures + 1))
     fi
 
-    # 4) sqlite3 must exist in ai-dev, otherwise the opencode.db snapshot
-    # degrades to best-effort (backup step only warns).
+    # 4) A DB snapshot path must exist: sqlite3 in ai-dev, or the helper
+    # image (ships sqlite3) for the volume-based fallback.
     if docker exec "$dev_ref" which sqlite3 >/dev/null 2>&1; then
         ok "sqlite3 available in ai-dev (db snapshot will run)"
+    elif docker manifest inspect "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" >/dev/null 2>&1; then
+        ok "sqlite3 missing in ai-dev; helper-image snapshot fallback available"
     else
-        warn "sqlite3 missing in ai-dev; opencode.db snapshot will be skipped"
+        warn "sqlite3 missing in ai-dev and helper image unreachable; opencode.db snapshot will be skipped"
     fi
 
     # 5) Disk space: V1 data copies + V2 image need headroom (5 GB floor).
@@ -1050,16 +1083,13 @@ v2_create_volumes() {
     fi
     # opencode.db: online snapshot so the copy is consistent under WAL.
     # In --reuse-ports mode V1 is already stopped, so fall back to the
-    # pre-stop backup snapshot instead of the live container.
+    # pre-stop backup snapshot instead of a fresh snapshot.
     docker volume create "v2_opencode-data-v2" >/dev/null
-    local db_tmp="opencode.db.tov2.$(date +%Y%m%d_%H%M%S)"
-    if docker exec "$dev_ref" test -f /home/devuser/.local/share/opencode/opencode.db >/dev/null 2>&1 \
-        && docker exec "$dev_ref" sqlite3 /home/devuser/.local/share/opencode/opencode.db ".backup '/tmp/${db_tmp}'" >/dev/null 2>&1; then
-        docker cp "${dev_ref}:/tmp/${db_tmp}" "/tmp/${db_tmp}" >/dev/null 2>&1 \
-            && docker run --rm -v "v2_opencode-data-v2:/d" -v "/tmp/${db_tmp}:/s.db:ro" alpine sh -c "cp /s.db /d/opencode.db" \
+    if db_snapshot_to "/tmp/opencode.db.tov2"; then
+        docker run --rm -v "v2_opencode-data-v2:/d" -v "/tmp/opencode.db.tov2:/s.db:ro" alpine sh -c "cp /s.db /d/opencode.db" \
             && ok "opencode.db snapshotted → v2_opencode-data-v2" \
             || fail "Failed to place opencode.db snapshot into v2_opencode-data-v2"
-        rm -f "/tmp/${db_tmp}"
+        rm -f "/tmp/opencode.db.tov2"
     elif [ -n "${V1_DB_BACKUP:-}" ] && [ -f "$V1_DB_BACKUP" ]; then
         docker run --rm -v "v2_opencode-data-v2:/d" -v "${V1_DB_BACKUP}:/s.db:ro" alpine sh -c "cp /s.db /d/opencode.db" \
             && ok "opencode.db restored from pre-stop backup → v2_opencode-data-v2" \
@@ -1067,7 +1097,6 @@ v2_create_volumes() {
     else
         fail "opencode.db snapshot failed; refusing to switch without a consistent DB copy."
     fi
-    docker exec "$dev_ref" rm -f "/tmp/${db_tmp}" >/dev/null 2>&1 || true
 }
 
 v2_wait_healthy() {
