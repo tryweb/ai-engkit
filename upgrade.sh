@@ -865,7 +865,7 @@ resolve_pins() {
 # ──────────────────────────────────────────────────────────
 check_v2_readiness() {
     header "V1→V2 Readiness (OMO→native must be complete)"
-    local dev_ref omo_enabled marker plugin
+    local dev_ref omo_enabled marker plugin failures=0
     dev_ref=$(docker compose ps -q ai-dev 2>/dev/null | head -1 || true)
     dev_ref="${dev_ref:-ai-engkit}"
     omo_enabled="$(grep -E '^(export[[:space:]]+)?OMO_ENABLED=' .env 2>/dev/null | tail -n1 | cut -d= -f2 | tr -d '"' || true)"
@@ -873,10 +873,70 @@ check_v2_readiness() {
     plugin="$(docker exec "$dev_ref" sh -c 'jq -e '\''(.plugin // []) | length == 0'\'' /home/devuser/.config/opencode/opencode.json >/dev/null 2>&1 && echo empty || echo present' 2>/dev/null || echo unknown)"
     echo "  OMO_ENABLED=${omo_enabled:-<unset>} marker=${marker} plugin=${plugin}"
     if [ "$omo_enabled" = "0" ] && [ "$marker" = "yes" ] && [ "$plugin" = "empty" ]; then
-        ok "V1 native line confirmed; eligible for V1→V2 upgrade"
-        return 0
+        ok "V1 native line confirmed"
+    else
+        fail "V1 is still on the OMO line. Complete the one-way OMO→native migration first (Admin → POST /api/openchamber/migrate-to-native with {confirm:true}), then re-run with --to-v2."
     fi
-    fail "V1 is still on the OMO line. Complete the one-way OMO→native migration first (Admin → POST /api/openchamber/migrate-to-native with {confirm:true}), then re-run with --to-v2."
+
+    # 1) V2 image must be pullable before anything is touched.
+    local v2_ref="${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}"
+    if docker manifest inspect "$v2_ref" >/dev/null 2>&1; then
+        ok "V2 image reachable (${v2_ref})"
+    else
+        warn "V2 image not reachable (${v2_ref}); upgrade would have no target"
+        failures=$((failures + 1))
+    fi
+
+    # 2) V2 ports must be free (defaults; env overrides honoured).
+    local chamber_port="${CHAMBER_V2_PORT:-8002}" admin_port="${ADMIN_V2_PORT:-8082}"
+    local port_busy=0 p
+    for p in "$chamber_port" "$admin_port"; do
+        if (command -v ss >/dev/null 2>&1 && ss -ltn 2>/dev/null | grep -q ":${p} ") \
+            || (command -v netstat >/dev/null 2>&1 && netstat -ltn 2>/dev/null | grep -q ":${p} ") \
+            || docker ps --format '{{.Ports}}' 2>/dev/null | grep -qE "(^|[^0-9])${p}->"; then
+            warn "Port ${p} is already in use; V2 stack would conflict"
+            port_busy=1
+        fi
+    done
+    if [ "$port_busy" -eq 0 ]; then
+        ok "V2 ports free (${chamber_port}/${admin_port})"
+    else
+        failures=$((failures + 1))
+    fi
+
+    # 3) V2 data volumes must not already exist (a half-created V2 stack
+    # would be clobbered or silently reused).
+    local v2_vols
+    v2_vols=$(docker volume ls --format '{{.Name}}' 2>/dev/null | grep -E '^v2_.*-v2$' || true)
+    if [ -z "$v2_vols" ]; then
+        ok "No conflicting V2 volumes"
+    else
+        warn "Conflicting V2 volumes already exist:"; echo "$v2_vols" | sed 's/^/    /'
+        failures=$((failures + 1))
+    fi
+
+    # 4) sqlite3 must exist in ai-dev, otherwise the opencode.db snapshot
+    # degrades to best-effort (backup step only warns).
+    if docker exec "$dev_ref" which sqlite3 >/dev/null 2>&1; then
+        ok "sqlite3 available in ai-dev (db snapshot will run)"
+    else
+        warn "sqlite3 missing in ai-dev; opencode.db snapshot will be skipped"
+    fi
+
+    # 5) Disk space: V1 data copies + V2 image need headroom (5 GB floor).
+    local disk_kb
+    disk_kb=$(df -Pk / 2>/dev/null | tail -1 | awk '{print $4}')
+    if [ -n "$disk_kb" ] && [ "$disk_kb" -ge $((5 * 1024 * 1024)) ]; then
+        ok "Disk headroom ok ($((disk_kb / 1024 / 1024)) GB available)"
+    else
+        warn "Low disk space (${disk_kb:-unknown} KB); need at least 5 GB free"
+        failures=$((failures + 1))
+    fi
+
+    if [ "$failures" -gt 0 ]; then
+        fail "V1→V2 readiness failed with ${failures} blocking issue(s); fix them and re-run with --to-v2."
+    fi
+    ok "V1→V2 readiness passed; eligible for upgrade"
 }
 
 # ──────────────────────────────────────────────────────────
