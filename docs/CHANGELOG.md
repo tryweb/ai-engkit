@@ -1,6 +1,11 @@
 ## [Unreleased]
 
 
+## [2.0.41] - 2026-12-09
+
+### Fixed
+- Host maintenance policy reader migrates V1 byte-based watermarks (`watermarkWarnBytes`/`watermarkCritBytes`) to GB on read, so carried-over V1 policies no longer fail validation as malformed
+
 ## [2.0.40] - 2026-12-08
 
 ### Added
