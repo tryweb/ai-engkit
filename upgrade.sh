@@ -138,7 +138,7 @@ db_snapshot_to() {
     docker volume inspect "$vol" >/dev/null 2>&1 || return 1
     docker volume create "$scratch" >/dev/null 2>&1 || return 1
     if docker run --rm -v "${vol}:/s:ro" -v "${scratch}:/d" alpine sh -c "cp /s/opencode.db /d/opencode.db && cp /s/opencode.db-wal /d/opencode.db-wal 2>/dev/null; cp /s/opencode.db-shm /d/opencode.db-shm 2>/dev/null; true" >/dev/null 2>&1 \
-        && docker run --rm --user 0:0 -v "${scratch}:/d" -v "$(dirname "$dest"):/o" "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" sqlite3 /d/opencode.db ".backup '/o/${db_tmp}'" >/dev/null 2>&1 \
+        && docker run --rm --user 0:0 --entrypoint sqlite3 -v "${scratch}:/d" -v "$(dirname "$dest"):/o" "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" /d/opencode.db ".backup '/o/${db_tmp}'" >/dev/null 2>&1 \
         && [ -s "$(dirname "$dest")/${db_tmp}" ] \
         && mv "$(dirname "$dest")/${db_tmp}" "$dest"; then
         chmod 600 "$dest"
@@ -338,6 +338,7 @@ backup_files() {
             ok "Old backup deleted: ${backups[$i]}"
         done
     fi
+    echo "$backup_dir"
 }
 
 # ──────────────────────────────────────────────────────────
