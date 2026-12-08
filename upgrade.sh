@@ -1178,6 +1178,11 @@ v2_create_volumes() {
     # opencode-data: copy the whole volume first (auth.json, storage, etc.
     # are the OpenCode credential/data store), then replace opencode.db
     # with a fresh WAL-safe snapshot and drop stale WAL/SHM sidecars.
+    # On snapshot refusal, remove the volumes created above so a re-run
+    # starts clean (the gate would otherwise block on our own leftovers).
+    v2_cleanup_volumes() {
+        docker volume rm v2_opencode-data-v2 $(echo $V2_COPY_VOLUMES | sed 's/[^ ]*/v2_&-v2/g') v2_workspace-v2 2>/dev/null || true
+    }
     docker volume create "v2_opencode-data-v2" >/dev/null
     docker run --rm -v "${V1_VOL_PREFIX}_opencode-data:/s:ro" -v "v2_opencode-data-v2:/d" alpine sh -c "cp -a /s/. /d/" \
         || fail "Failed to copy ${V1_VOL_PREFIX}_opencode-data to v2_opencode-data-v2"
@@ -1193,6 +1198,7 @@ v2_create_volumes() {
             && ok "opencode.db restored from pre-stop backup → v2_opencode-data-v2" \
             || fail "Failed to place backup opencode.db into v2_opencode-data-v2"
     else
+        v2_cleanup_volumes
         fail "opencode.db snapshot failed; refusing to switch without a consistent DB copy."
     fi
 }
