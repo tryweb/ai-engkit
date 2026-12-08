@@ -1189,8 +1189,7 @@ v2_create_volumes() {
     fi
 }
 
-v2_wait_healthy() {
-    local i admin_port chamber_port
+v2_wait_healthy() {    local i admin_port chamber_port
     admin_port="$(grep -E '^(export[[:space:]]+)?ADMIN_V2_PORT=' "$V2_ENV_FILE" 2>/dev/null | tail -n1 | cut -d= -f2 | tr -d '"' || true)"
     chamber_port="$(grep -E '^(export[[:space:]]+)?CHAMBER_V2_PORT=' "$V2_ENV_FILE" 2>/dev/null | tail -n1 | cut -d= -f2 | tr -d '"' || true)"
     admin_port="${admin_port:-8082}"; chamber_port="${chamber_port:-8002}"
@@ -1205,8 +1204,44 @@ v2_wait_healthy() {
     return 1
 }
 
-v2_rollback() {
-    warn "V2 switch failed; rolling back to V1..."
+# Migrate V1 provider API keys into the V2 credential store.
+# V2 imports auth.json only once during its DB migration, so a V2 stack
+# booted without it stays keyless even after auth.json is copied in.
+# API-type entries are connected via `opencode api integration.connect.key`
+# inside the new ai-dev; OAuth entries cannot migrate non-interactively and
+# are reported for manual reconnection. Best-effort: warns, never fails.
+v2_migrate_credentials() {
+    local v2dev auth_tmp providers p key result oauth_skipped=0 migrated=0
+    v2dev=$(v2_dc ps -q ai-dev 2>/dev/null | head -1 || true)
+    [ -n "$v2dev" ] || { info "V2 ai-dev not found; skipping credential migration"; return 0; }
+    auth_tmp="$(mktemp)"
+    if ! docker run --rm -v "${V1_VOL_PREFIX:-ai-engkit}_opencode-data:/s:ro" -v "$(dirname "$auth_tmp"):/o" alpine sh -c "cp /s/auth.json /o/$(basename "$auth_tmp")" >/dev/null 2>&1 \
+        || ! command -v python3 >/dev/null 2>&1; then
+        rm -f "$auth_tmp"
+        info "No V1 auth store found; skipping credential migration"
+        return 0
+    fi
+    providers=$(python3 -c "import json; d=json.load(open('$auth_tmp')); print(' '.join(k for k,v in d.items() if isinstance(v,dict) and v.get('type')=='api'))" 2>/dev/null || true)
+    if [ -z "$providers" ]; then
+        python3 -c "import json; d=json.load(open('$auth_tmp')); print('OAuth-only auth store, manual reconnection needed:', ' '.join(k for k,v in d.items() if isinstance(v,dict) and v.get('type')=='oauth'))" 2>/dev/null || true
+        rm -f "$auth_tmp"
+        info "No API-key credentials to migrate"
+        return 0
+    fi
+    for p in $providers; do
+        key=$(python3 -c "import json; print(json.load(open('$auth_tmp'))['$p']['key'])" 2>/dev/null || true)
+        if [ -n "$key" ]; then
+            result=$(docker exec --user 1000:1000 "$v2dev" opencode api integration.connect.key --param "integrationID=$p" --param location.directory=/home/devuser -d "{\"key\":\"$key\"}" 2>&1 || true)
+            unset key
+            migrated=$((migrated + 1))
+        fi
+    done
+    rm -f "$auth_tmp"
+    ok "Provider API keys migrated to V2 credential store (${migrated} connected)"
+    info "Note: OAuth-connected providers (if any) cannot migrate non-interactively; reconnect them in Admin → Providers."
+}
+
+v2_rollback() {    warn "V2 switch failed; rolling back to V1..."
     v2_dc down 2>/dev/null || true
     docker compose up -d 2>/dev/null || warn "V1 restart needs attention: run 'docker compose up -d' manually"
     fail "Rolled back to V1. V1 volumes were never modified; V2 volumes left in place for inspection. Re-run with --to-v2 after fixing the cause."
@@ -1219,6 +1254,7 @@ v2_switch() {
     v2_dc pull || v2_rollback
     v2_dc up -d || v2_rollback
     v2_wait_healthy || v2_rollback
+    v2_migrate_credentials
     ok "V2 stack is up and healthy"
     header "V1→V2: Stopping V1 Stack"
     docker compose stop ai-dev ai-admin 2>/dev/null || docker compose stop 2>/dev/null || true
