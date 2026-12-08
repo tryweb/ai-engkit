@@ -1088,6 +1088,35 @@ v2_prepare_files() {
     else
         ok "${V2_ENV_FILE} present (reusing)"
     fi
+    # Admin registry carry-over: provider keys, git-hosting auth, scheduler
+    # and policy state live in the host-bound ./admin-data (not in any
+    # volume), so the switch must copy them into ./admin-data-v2.
+    # Line-specific files are excluded: upgrade-base.yml (per-line staged
+    # base) and omo.jsonc.snapshot-* (V1 legacy).
+    mkdir -p ./admin-data-v2
+    if [ -d "./admin-data-v2/upgrade-base.yml" ]; then
+        rm -rf "./admin-data-v2/upgrade-base.yml"
+        info "Removed Docker auto-created upgrade-base.yml directory"
+    fi
+    if [ -d "./admin-data" ]; then
+        local reg carried=0
+        for reg in ./admin-data/*; do
+            [ -e "$reg" ] || continue
+            case "$(basename "$reg")" in
+                upgrade-base.yml*|omo.jsonc.snapshot-*) continue ;;
+            esac
+            if [ -f "$reg" ]; then
+                cp "$reg" "./admin-data-v2/"
+                chmod 600 "./admin-data-v2/$(basename "$reg")"
+                carried=$((carried + 1))
+            fi
+        done
+        chown 1000:1000 ./admin-data-v2 ./admin-data-v2/* 2>/dev/null || true
+        ok "Admin registry carried over (${carried} files)"
+    fi
+    [ -f "./admin-data-v2/upgrade-base.yml" ] || : > "./admin-data-v2/upgrade-base.yml"
+    [ -f "./admin-data-v2/provider-keys.json" ] || printf '{"providers":{}}\n' > "./admin-data-v2/provider-keys.json"
+    chmod 600 ./admin-data-v2/upgrade-base.yml ./admin-data-v2/provider-keys.json 2>/dev/null || true
     # Overlay carry-over: the overlay file extends only ai-dev, so the same
     # file is valid for the V2 stack. Resolve, validate, and attach it.
     # The ref is also carried into .env.v2 so future V2 upgrades keep it.
