@@ -56,9 +56,12 @@ conflicting `v2_*-v2` volumes, or low disk.
 
 ```bash
 cd /opt/ai-engkit
-./upgrade.sh --to-v2                 # zero downtime (V1 stops after V2 is healthy)
-./upgrade.sh --to-v2 --reuse-ports   # V2 keeps 8000/8080; V1 stops first (downtime)
+./upgrade.sh --to-v2                                    # zero downtime (V1 stops after V2 is healthy)
+./upgrade.sh --to-v2 --reuse-ports                      # V2 keeps 8000/8080; V1 stops first (downtime)
+./upgrade.sh --to-v2 --auto-migrate                     # also run Step 2 automatically when needed
 ```
+Flags combine: `--to-v2 --reuse-ports --auto-migrate` runs the whole flow
+unattended (migration restarts ai-dev; sessions interrupt).
 
 What the script does, in order:
 
