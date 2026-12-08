@@ -864,8 +864,14 @@ resolve_pins() {
 # Never touches V2 state; only inspects the V1 ai-dev container and .env.
 # ──────────────────────────────────────────────────────────
 check_v2_readiness() {
+    check_v2_migrate
+    check_v2_target
+    ok "V1→V2 readiness passed; eligible for upgrade"
+}
+
+check_v2_migrate() {
     header "V1→V2 Readiness (OMO→native must be complete)"
-    local dev_ref omo_enabled marker plugin failures=0
+    local dev_ref omo_enabled marker plugin
     dev_ref=$(docker compose ps -q ai-dev 2>/dev/null | head -1 || true)
     dev_ref="${dev_ref:-ai-engkit}"
     omo_enabled="$(grep -E '^(export[[:space:]]+)?OMO_ENABLED=' .env 2>/dev/null | tail -n1 | cut -d= -f2 | tr -d '"' || true)"
@@ -874,9 +880,16 @@ check_v2_readiness() {
     echo "  OMO_ENABLED=${omo_enabled:-<unset>} marker=${marker} plugin=${plugin}"
     if [ "$omo_enabled" = "0" ] && [ "$marker" = "yes" ] && [ "$plugin" = "empty" ]; then
         ok "V1 native line confirmed"
-    else
-        fail "V1 is still on the OMO line. Complete the one-way OMO→native migration first (Admin → POST /api/openchamber/migrate-to-native with {confirm:true}), then re-run with --to-v2."
+        return 0
     fi
+    fail "V1 is still on the OMO line. Complete the one-way OMO→native migration first (Admin → POST /api/openchamber/migrate-to-native with {confirm:true}), then re-run with --to-v2."
+}
+
+check_v2_target() {
+    header "V1→V2 Target Checks (image, ports, volumes, disk)"
+    local dev_ref failures=0
+    dev_ref=$(docker compose ps -q ai-dev 2>/dev/null | head -1 || true)
+    dev_ref="${dev_ref:-ai-engkit}"
 
     # 1) V2 image must be pullable before anything is touched.
     local v2_ref="${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}"
@@ -936,7 +949,6 @@ check_v2_readiness() {
     if [ "$failures" -gt 0 ]; then
         fail "V1→V2 readiness failed with ${failures} blocking issue(s); fix them and re-run with --to-v2."
     fi
-    ok "V1→V2 readiness passed; eligible for upgrade"
 }
 
 # ──────────────────────────────────────────────────────────
@@ -1037,6 +1049,8 @@ v2_create_volumes() {
         ok "${V1_VOL_PREFIX}_workspace → v2_workspace-v2"
     fi
     # opencode.db: online snapshot so the copy is consistent under WAL.
+    # In --reuse-ports mode V1 is already stopped, so fall back to the
+    # pre-stop backup snapshot instead of the live container.
     docker volume create "v2_opencode-data-v2" >/dev/null
     local db_tmp="opencode.db.tov2.$(date +%Y%m%d_%H%M%S)"
     if docker exec "$dev_ref" test -f /home/devuser/.local/share/opencode/opencode.db >/dev/null 2>&1 \
@@ -1046,6 +1060,10 @@ v2_create_volumes() {
             && ok "opencode.db snapshotted → v2_opencode-data-v2" \
             || fail "Failed to place opencode.db snapshot into v2_opencode-data-v2"
         rm -f "/tmp/${db_tmp}"
+    elif [ -n "${V1_DB_BACKUP:-}" ] && [ -f "$V1_DB_BACKUP" ]; then
+        docker run --rm -v "v2_opencode-data-v2:/d" -v "${V1_DB_BACKUP}:/s.db:ro" alpine sh -c "cp /s.db /d/opencode.db" \
+            && ok "opencode.db restored from pre-stop backup → v2_opencode-data-v2" \
+            || fail "Failed to place backup opencode.db into v2_opencode-data-v2"
     else
         fail "opencode.db snapshot failed; refusing to switch without a consistent DB copy."
     fi
@@ -1114,7 +1132,31 @@ main() {
 
     # V1→V2 upgrade path: readiness gate + backup + copy-based switch.
     # V1 volumes are only read; rollback restarts the untouched V1 stack.
-    if [ "${1:-}" = "--to-v2" ]; then
+    # --reuse-ports: bind V2 to 8000/8080 instead of 8002/8082. V1 must stop
+    # first (downtime + no parallel verification); the DB snapshot is taken
+    # from the pre-stop backup instead of the live container.
+    local to_v2=0 reuse_ports=0 arg
+    for arg in "$@"; do
+        case "$arg" in
+            --to-v2) to_v2=1 ;;
+            --reuse-ports) reuse_ports=1 ;;
+        esac
+    done
+    if [ "$to_v2" = "1" ]; then
+        if [ "$reuse_ports" = "1" ]; then
+            export CHAMBER_V2_PORT=8000 ADMIN_V2_PORT=8080
+            check_v2_migrate
+            warn "Reusing V1 ports (8000/8080): V1 stops now; expect downtime until V2 is healthy."
+            local backup_dir
+            backup_dir=$(backup_files | tail -1)
+            info "Pre-stop backup: $backup_dir"
+            export V1_DB_BACKUP="${backup_dir}/opencode.db"
+            docker compose stop ai-dev ai-admin 2>/dev/null || docker compose stop 2>/dev/null || true
+            check_v2_target
+            v2_switch
+            ok "V1→V2 switch complete on V1 ports (8000/8080); V1 backup retained for rollback reference"
+            return 0
+        fi
         check_v2_readiness
         backup_files
         v2_switch
