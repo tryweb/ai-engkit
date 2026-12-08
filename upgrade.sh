@@ -901,6 +901,20 @@ check_v2_readiness() {
     ok "V1→V2 readiness passed; eligible for upgrade"
 }
 
+# Returns 0 when migration is still needed, 1 when the native line holds.
+v2_migrate_needed() {
+    local dev_ref omo_enabled marker plugin
+    dev_ref=$(docker compose ps -q ai-dev 2>/dev/null | head -1 || true)
+    dev_ref="${dev_ref:-ai-engkit}"
+    omo_enabled="$(grep -E '^(export[[:space:]]+)?OMO_ENABLED=' .env 2>/dev/null | tail -n1 | cut -d= -f2 | tr -d '"' || true)"
+    marker="$(docker exec "$dev_ref" test -e /home/devuser/.config/opencode/.native-agents-marker -o -e /home/devuser/.config/opencode/.native-agents 2>/dev/null && echo yes || echo no)"
+    plugin="$(docker exec "$dev_ref" sh -c 'jq -e '\''(.plugin // []) | length == 0'\'' /home/devuser/.config/opencode/opencode.json >/dev/null 2>&1 && echo empty || echo present' 2>/dev/null || echo unknown)"
+    if [ "$omo_enabled" = "0" ] && [ "$marker" = "yes" ] && [ "$plugin" = "empty" ]; then
+        return 1
+    fi
+    return 0
+}
+
 check_v2_migrate() {
     header "V1→V2 Readiness (OMO→native must be complete)"
     local dev_ref omo_enabled marker plugin
@@ -910,11 +924,53 @@ check_v2_migrate() {
     marker="$(docker exec "$dev_ref" test -e /home/devuser/.config/opencode/.native-agents-marker -o -e /home/devuser/.config/opencode/.native-agents 2>/dev/null && echo yes || echo no)"
     plugin="$(docker exec "$dev_ref" sh -c 'jq -e '\''(.plugin // []) | length == 0'\'' /home/devuser/.config/opencode/opencode.json >/dev/null 2>&1 && echo empty || echo present' 2>/dev/null || echo unknown)"
     echo "  OMO_ENABLED=${omo_enabled:-<unset>} marker=${marker} plugin=${plugin}"
-    if [ "$omo_enabled" = "0" ] && [ "$marker" = "yes" ] && [ "$plugin" = "empty" ]; then
-        ok "V1 native line confirmed"
+    if v2_migrate_needed; then
+        fail "V1 is still on the OMO line. Complete the one-way OMO→native migration first (Admin → POST /api/openchamber/migrate-to-native with {confirm:true}), or re-run with --auto-migrate."
+    fi
+    ok "V1 native line confirmed"
+}
+
+# One-way OMO→native migration via the local Admin API (used by
+# --to-v2 --auto-migrate). Requires ADMIN_PASSWORD in .env. Restarts ai-dev;
+# callers must re-verify the migrate gate afterwards.
+v2_auto_migrate() {
+    header "V1→V2: Auto-migrating OMO to native"
+    local admin_port admin_pw jar i line
+    admin_port="$(grep -E '^(export[[:space:]]+)?ADMIN_PORT=' .env 2>/dev/null | tail -n1 | cut -d= -f2 | tr -d '"' || true)"
+    admin_port="${admin_port:-8080}"
+    admin_pw="$(grep -E '^(export[[:space:]]+)?ADMIN_PASSWORD=' .env 2>/dev/null | tail -n1 | cut -d= -f2- || true)"
+    [ -n "$admin_pw" ] || fail "ADMIN_PASSWORD is not set in .env; cannot authenticate to Admin for auto-migration."
+    jar="$(mktemp)"
+    if ! curl -fsS --max-time 10 -c "$jar" -b "$jar" -X POST "http://127.0.0.1:${admin_port}/api/login" -H "Content-Type: application/json" -d "{\"password\":\"${admin_pw}\"}" 2>/dev/null | grep -q '"ok":true'; then
+        rm -f "$jar"
+        fail "Admin login failed on 127.0.0.1:${admin_port}; check ADMIN_PORT/ADMIN_PASSWORD."
+    fi
+    line="$(curl -fsS --max-time 10 -b "$jar" "http://127.0.0.1:${admin_port}/api/openchamber/agent-line" 2>/dev/null || true)"
+    if printf '%s' "$line" | grep -q '"migrated":true'; then
+        rm -f "$jar"
+        ok "Already on the native line"
         return 0
     fi
-    fail "V1 is still on the OMO line. Complete the one-way OMO→native migration first (Admin → POST /api/openchamber/migrate-to-native with {confirm:true}), then re-run with --to-v2."
+    if ! printf '%s' "$line" | grep -q '"canMigrate":true'; then
+        rm -f "$jar"
+        fail "Migration is not available (agent-line: ${line:-unreachable}). Complete it in Admin manually."
+    fi
+    warn "Running one-way OMO→native migration now; ai-dev will restart and sessions will be interrupted."
+    if ! curl -fsS --max-time 120 -b "$jar" -X POST "http://127.0.0.1:${admin_port}/api/openchamber/migrate-to-native" -H "Content-Type: application/json" -d '{"confirm":true}' 2>/dev/null | grep -q '"migrated":true'; then
+        rm -f "$jar"
+        fail "Migration request failed; complete it in Admin manually."
+    fi
+    rm -f "$jar"
+    for i in $(seq 1 24); do
+        sleep 10
+        if v2_migrate_needed; then
+            : # not yet
+        else
+            ok "Native line confirmed after migration"
+            return 0
+        fi
+    done
+    fail "Migration did not converge within 4 minutes; inspect ai-dev and re-run."
 }
 
 check_v2_target() {
@@ -1165,14 +1221,20 @@ main() {
     # --reuse-ports: bind V2 to 8000/8080 instead of 8002/8082. V1 must stop
     # first (downtime + no parallel verification); the DB snapshot is taken
     # from the pre-stop backup instead of the live container.
-    local to_v2=0 reuse_ports=0 arg
+    # --auto-migrate: run the one-way OMO→native migration via Admin when the
+    # migrate gate fails, then continue (ai-dev restarts; sessions interrupt).
+    local to_v2=0 reuse_ports=0 auto_migrate=0 arg
     for arg in "$@"; do
         case "$arg" in
             --to-v2) to_v2=1 ;;
             --reuse-ports) reuse_ports=1 ;;
+            --auto-migrate) auto_migrate=1 ;;
         esac
     done
     if [ "$to_v2" = "1" ]; then
+        if [ "$auto_migrate" = "1" ] && v2_migrate_needed; then
+            v2_auto_migrate
+        fi
         if [ "$reuse_ports" = "1" ]; then
             export CHAMBER_V2_PORT=8000 ADMIN_V2_PORT=8080
             check_v2_migrate
