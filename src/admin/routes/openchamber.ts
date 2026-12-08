@@ -196,15 +196,18 @@ export function createOpenChamberRoutes(options: OpenChamberRoutesOptions = {}) 
       return c.json({ error: `Could not persist OMO_ENABLED=0: ${message}` }, 500);
     }
 
-    // 3) Best-effort carry-over: seed routing.json chains for general/plan from
-    // omo.jsonc when routing has no chain yet. Never fails the migration;
-    // the entrypoint seeds heads from routing.json on the next boot.
+    // 3) Best-effort carry-over: seed routing.json chains for every OMO
+    // agent with a persisted model (string `model`, or first entry of a
+    // `models[]` chain) when routing has no chain yet. Never fails the
+    // migration; the entrypoint seeds heads from routing.json on next boot.
+    // Narrow (general/plan-only) carry-over silently drops all other agents'
+    // models, which V2 cannot recover because it never loads OMO.
     await command(
       `ROUTING=${JSON.stringify(routingConfigPath)}; OMO=${JSON.stringify(omoConfigPath)}; ` +
       `mkdir -p "$(dirname "$ROUTING")"; ` +
       `if [ ! -f "$ROUTING" ]; then printf '%s' '{"version":1,"chains":{}}' > "$ROUTING"; fi; ` +
       `if [ -f "$OMO" ]; then ` +
-      `jq -s '.[0] as $r | .[1] as $o | reduce ["general","plan"][] as $a ($r; if ((.chains[$a].chain // null) == null and (($o.agents[$a].model // null) | type) == "string") then .chains[$a] = {chain: [{model: $o.agents[$a].model} + (if (($o.agents[$a].variant // null) | type) == "string" then {variant: $o.agents[$a].variant} else {} end)]} else . end)' "$ROUTING" "$OMO" > "$ROUTING.tmp" 2>/dev/null && mv "$ROUTING.tmp" "$ROUTING" || rm -f "$ROUTING.tmp"; fi`,
+      `jq -s '.[0] as $r | .[1] as $o | reduce ($o.agents | keys[]) as $a ($r; ($o.agents[$a]) as $ag | (if ($ag.model | type) == "string" then $ag.model else null end) as $m | (($ag.models // []) | map(select(type == "object" and ((.model // null) | type) == "string")) | .[0]) as $c | (if $m != null then {model: $m} + (if ($ag.variant | type) == "string" then {variant: $ag.variant} else {} end) elif $c != null then {model: $c.model} + (if ($c.variant | type) == "string" then {variant: $c.variant} else {} end) else null end) as $e | if ($e != null) and ((.chains[$a].chain // null) == null) then .chains[$a] = {chain: [$e]} else . end)' "$ROUTING" "$OMO" > "$ROUTING.tmp" 2>/dev/null && mv "$ROUTING.tmp" "$ROUTING" || rm -f "$ROUTING.tmp"; fi`,
       10_000,
     );
 
