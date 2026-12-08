@@ -535,3 +535,34 @@ describe("GET /upgrade shell-first", () => {
     expect(html).toContain('id="component-versions-root"');
   });
 });
+
+describe("GET /api/upgrade/v2-readiness", () => {
+  test("eligible when migrated", async () => {
+    const { deps } = depsWith({ readV2Readiness: async () => ({ migrated: true }) });
+    const app = createUpgradeRoutes(deps);
+    const res = await app.request("http://localhost/api/upgrade/v2-readiness");
+    expect(res.status).toBe(200);
+    const body = await res.json() as { eligible: boolean; migrated: boolean };
+    expect(body.eligible).toBe(true);
+    expect(body.migrated).toBe(true);
+  });
+
+  test("blocked when still on OMO line", async () => {
+    const { deps } = depsWith({ readV2Readiness: async () => ({ migrated: false }) });
+    const app = createUpgradeRoutes(deps);
+    const res = await app.request("http://localhost/api/upgrade/v2-readiness");
+    expect(res.status).toBe(200);
+    const body = await res.json() as { eligible: boolean; reason: string };
+    expect(body.eligible).toBe(false);
+    expect(body.reason).toContain("migrate-to-native");
+  });
+
+  test("unwired probe gives guidance, not a crash", async () => {
+    const { deps } = depsWith({});
+    const app = createUpgradeRoutes(deps);
+    const res = await app.request("http://localhost/api/upgrade/v2-readiness");
+    expect(res.status).toBe(200);
+    const body = await res.json() as { eligible: boolean };
+    expect(body.eligible).toBe(false);
+  });
+});

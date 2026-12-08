@@ -260,6 +260,30 @@ backup_files() {
         info "OpenChamber settings not found, skipping snapshot"
     fi
 
+    # ── Snapshot native routing config (V1→V2 upgrade input) ──
+    if docker cp "${dev_ref}:/home/devuser/.config/opencode/routing.json" "${backup_dir}/routing.json" 2>/dev/null; then
+        chmod 600 "${backup_dir}/routing.json"
+        ok "routing.json → ${backup_dir}/routing.json"
+    else
+        info "routing.json not found (OMO line without native routing), skipping snapshot"
+    fi
+
+    # ── Snapshot opencode.db with an online backup (WAL-safe) ──
+    # A raw cp of the live main file while opencode writes would be
+    # inconsistent; without this snapshot a V2 binary could boot on a
+    # migrated database. Best-effort: never fails the upgrade.
+    local db_tmp="opencode.db.backup.${TIMESTAMP}"
+    if [ -n "$dev_ref" ] \
+        && docker exec "$dev_ref" test -f /home/devuser/.local/share/opencode/opencode.db >/dev/null 2>&1 \
+        && docker exec "$dev_ref" sqlite3 /home/devuser/.local/share/opencode/opencode.db ".backup '/tmp/${db_tmp}'" >/dev/null 2>&1 \
+        && docker cp "${dev_ref}:/tmp/${db_tmp}" "${backup_dir}/opencode.db" >/dev/null 2>&1; then
+        chmod 600 "${backup_dir}/opencode.db"
+        ok "opencode.db backed up (online snapshot)"
+    else
+        info "opencode.db snapshot skipped (ai-dev not running or sqlite3 unavailable)"
+    fi
+    docker exec "$dev_ref" rm -f "/tmp/${db_tmp}" >/dev/null 2>&1 || true
+
     # ── Prune old backups per retention setting ──
     local retention
     retention=$(grep -E "^BACKUP_RETENTION=" .env 2>/dev/null | head -1 | cut -d= -f2 || true)
@@ -834,6 +858,28 @@ resolve_pins() {
 }
 
 # ──────────────────────────────────────────────────────────
+# V1→V2 readiness gate: refuse unless the OMO→native one-way migration is
+# complete (marker + OMO_ENABLED=0 + plugin-free opencode.json). Mirrors the
+# Admin migratability check (src/admin/routes/openchamber.ts isMigrated).
+# Never touches V2 state; only inspects the V1 ai-dev container and .env.
+# ──────────────────────────────────────────────────────────
+check_v2_readiness() {
+    header "V1→V2 Readiness (OMO→native must be complete)"
+    local dev_ref omo_enabled marker plugin
+    dev_ref=$(docker compose ps -q ai-dev 2>/dev/null | head -1 || true)
+    dev_ref="${dev_ref:-ai-engkit}"
+    omo_enabled="$(grep -E '^(export[[:space:]]+)?OMO_ENABLED=' .env 2>/dev/null | tail -n1 | cut -d= -f2 | tr -d '"' || true)"
+    marker="$(docker exec "$dev_ref" test -e /home/devuser/.config/opencode/.native-agents-marker -o -e /home/devuser/.config/opencode/.native-agents 2>/dev/null && echo yes || echo no)"
+    plugin="$(docker exec "$dev_ref" sh -c 'jq -e '\''(.plugin // []) | length == 0'\'' /home/devuser/.config/opencode/opencode.json >/dev/null 2>&1 && echo empty || echo present' 2>/dev/null || echo unknown)"
+    echo "  OMO_ENABLED=${omo_enabled:-<unset>} marker=${marker} plugin=${plugin}"
+    if [ "$omo_enabled" = "0" ] && [ "$marker" = "yes" ] && [ "$plugin" = "empty" ]; then
+        ok "V1 native line confirmed; eligible for V1→V2 upgrade"
+        return 0
+    fi
+    fail "V1 is still on the OMO line. Complete the one-way OMO→native migration first (Admin → POST /api/openchamber/migrate-to-native with {confirm:true}), then re-run with --to-v2."
+}
+
+# ──────────────────────────────────────────────────────────
 # Main
 # ──────────────────────────────────────────────────────────
 verify_installed_environment() {
@@ -856,6 +902,15 @@ main() {
     verify_installed_environment
     detect_overlay_configuration
     require_jq_for_overlay
+
+    # V1→V2 upgrade path: readiness gate + backup only for now. The actual
+    # V2 stack switch lands after isolated-copy validation on 195.
+    if [ "${1:-}" = "--to-v2" ]; then
+        check_v2_readiness
+        backup_files
+        ok "V1→V2 pre-checks passed and backup complete; V2 stack switch not yet implemented"
+        return 0
+    fi
 
     # Self-update before any operations (skipped when piped to shell)
     self_update "$@"
