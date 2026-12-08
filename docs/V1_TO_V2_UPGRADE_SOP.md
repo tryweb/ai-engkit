@@ -84,6 +84,21 @@ What the script does, in order:
 - [ ] Agent models resolve to the expected (previously migrated) models.
 - [ ] Point clients at the V2 ports (skip for `--reuse-ports`).
 
+### Step 5b — Admin parity check (V1 baseline vs V2)
+
+V2 changes some storage locations and formats; the switch carries them over,
+but verify each of these against the pre-upgrade V1 screenshots/notes.
+All four have bitten before — every one is a "setting silently went missing"
+class of bug:
+
+| # | Area | V1 source | What to check on V2 | Known pitfall |
+|---|---|---|---|---|
+| 1 | Center Connection | `.env` `CENTER_URL`/`CENTER_TOKEN`/`AGENT_ID` | Center page shows Connected | `.env.v2` generator must carry `CENTER_*` + `AGENT_ID` |
+| 2 | Providers (API keys) | `opencode-data/auth.json` (+ registry) | Providers page shows key counts; `credential.list` non-empty | V2 imports `auth.json` once at DB migration; keys added later need `integration.connect.key` migration (OAuth must be reconnected manually) |
+| 3 | Agent Models | OMO `agents.<name>.model` (via `routing.json` after migrate) | Every subagent shows its configured model, not Automatic | migrate must carry **all** agents, not just general/plan |
+| 4 | Host Maintenance | `admin-data/host-maintenance-policy.json` | Maintenance page loads storage/policy/plan without errors | V1 uses byte watermarks, V2 uses GB; carried-over files are converted, parser backfills |
+| 5 | Versions page | `AI_ENGKIT_VERSION` | No "not in the discovered release list" warning | Never write a channel name (`v2`) as the configured version; omit the key or pin a formal tag |
+
 ## 5. Rollback
 
 **Automatic (switch failure):** the script stops V2 and restarts V1 itself.
