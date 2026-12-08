@@ -21,8 +21,9 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { readEnvFile, writeEnvFile, resolveEnvPath, type EnvVars } from "./env";
+import { DEFAULT_DB_PATH } from "./db-health";
 import { KEYS_PATH } from "./provider-keys";
 import { resolveImageRef } from "./image-ref";
 import {
@@ -246,6 +247,10 @@ export interface UpgradeDeps extends MergeEnvDeps, PollHealthDeps {
   pullImage?: (imageRef: string) => Promise<ExecResult>;
   getContainerRef?: () => Promise<string>;
   snapshotSettings?: (containerRef: string, destPath: string) => Promise<ExecResult>;
+  /** Online sqlite backup of opencode.db out of ai-dev (WAL-safe); skipped gracefully when ai-dev is down. */
+  snapshotDatabase?: (containerRef: string, destPath: string) => Promise<ExecResult>;
+  /** Restore opencode.db from a backup (stops ai-dev, atomic swap, WAL cleanup). */
+  restoreDatabase?: (backupDbPath: string) => Promise<DbRestoreResult>;
   fetchComposeText?: () => Promise<string | null>;
   writeComposeText?: (content: string) => void;
   writeStagedBase?: (content: string) => void;
@@ -319,6 +324,8 @@ export async function runUpgrade(deps: UpgradeDeps = {}): Promise<boolean> {
     deps.snapshotSettings ??
     ((ref: string, dest: string) =>
       dockerCommand(`cp ${ref}:/home/devuser/.config/openchamber/settings.json ${dest}`, 30_000));
+  const snapshotDatabase = deps.snapshotDatabase ?? defaultSnapshotDatabase;
+  const restoreDatabase = deps.restoreDatabase ?? defaultRestoreDatabase;
   const fetchComposeText = deps.fetchComposeText ?? fetchLatestCompose;
   const writeComposeText = deps.writeComposeText ?? ((content: string) => writeFileSync(composeFile, content));
   const writeStagedBase = deps.writeStagedBase ?? ((content: string) => writeFileSync(stagedBaseFile, content));
@@ -421,6 +428,21 @@ export async function runUpgrade(deps: UpgradeDeps = {}): Promise<boolean> {
     backupNotes.push(
       snapshot.exitCode === 0 ? "OpenChamber settings snapshot saved" : "OpenChamber settings not found, snapshot skipped",
     );
+    // Snapshot opencode.db while the old image still runs: a new image may
+    // migrate the schema in place, and without this a rollback would boot the
+    // old binary on a migrated database with no way back.
+    const dbDest = join(backupPath, "opencode.db");
+    const dbSnapshot = await snapshotDatabase(devRef, dbDest);
+    if (dbSnapshot.exitCode === 0) {
+      try {
+        chmodSync(dbDest, 0o600);
+      } catch (err: unknown) {
+        void err;
+      }
+      backupNotes.push("opencode.db snapshot saved");
+    } else {
+      backupNotes.push("opencode.db snapshot skipped (ai-dev unavailable or sqlite missing)");
+    }
     if (overlay.active) backupNotes.push(`domain overlay ${overlayLabel(overlay)} preserved`);
     emit(
       "backup",
@@ -558,6 +580,7 @@ export async function runUpgrade(deps: UpgradeDeps = {}): Promise<boolean> {
           overlay,
           getProject,
           composeUp,
+          restoreDatabase,
           skipCompose: validationFailed,
         });
         failureMessage = `${msg} (rollback: ${rollbackSummary})`;
@@ -581,6 +604,69 @@ function writeSensitive(destination: string, content: string): void {
   chmodSync(destination, 0o600);
 }
 
+export interface DbRestoreResult {
+  readonly restored: boolean;
+  readonly note: string;
+}
+
+/**
+ * Shell fragment (run inside a helper container that shares ai-dev's volumes)
+ * that atomically swaps in the restored database and removes WAL/SHM
+ * sidecars that could otherwise shadow the restored main file. Pure string
+ * builder so it is unit-testable without Docker; see live verification
+ * (host 199) for the end-to-end path.
+ */
+export function buildDbRestoreShell(dbPath: string = DEFAULT_DB_PATH): string {
+  return `cp /backup/opencode.db ${dbPath}.new && mv ${dbPath}.new ${dbPath} && rm -f ${dbPath}-wal ${dbPath}-shm`;
+}
+
+/**
+ * Online sqlite backup of opencode.db out of the ai-dev container.
+ * Uses sqlite's own .backup (WAL-safe: a raw cp of the live main file can
+ * catch a torn page), then docker-copies the snapshot to the host.
+ * Never throws for missing containers/binaries: callers treat any nonzero
+ * exit as "snapshot skipped".
+ */
+export async function defaultSnapshotDatabase(containerRef: string, destPath: string): Promise<ExecResult> {
+  const tmp = `/tmp/opencode.db.backup.${Date.now()}`;
+  const dumped = await execInAiDev(`sqlite3 ${DEFAULT_DB_PATH} .backup ${tmp}`, 60_000);
+  if (dumped.exitCode !== 0) return dumped;
+  const copied = await dockerCommand(`cp ${containerRef}:${tmp} ${destPath}`, 60_000);
+  await execInAiDev(`rm -f ${tmp}`, 15_000);
+  return copied;
+}
+
+/**
+ * Restore a previously snapshotted opencode.db into the ai-dev volume.
+ * Stops ai-dev first (no writer may hold the db), swaps the file atomically
+ * inside a helper container that shares ai-dev's volumes (so no host bind
+ * mounts are needed), and deletes stale WAL/SHM sidecars that could otherwise
+ * shadow the restored main file. The recreate step that follows brings ai-dev
+ * back up on the restored database.
+ */
+export async function defaultRestoreDatabase(backupDbPath: string): Promise<DbRestoreResult> {
+  const ref = await getAiDevContainerRef();
+  if (!ref) return { restored: false, note: "ai-dev container not found; opencode.db left untouched" };
+  const stop = await dockerCommand(`stop ${ref}`, 60_000);
+  if (stop.exitCode !== 0) {
+    return { restored: false, note: `could not stop ai-dev (${stop.stderr || stop.stdout || `exit code ${stop.exitCode}`})` };
+  }
+  const img = await dockerCommand(`inspect -f '{{.Config.Image}}' ${ref}`, 30_000);
+  const image = img.stdout.trim().split("\n")[0] ?? "";
+  if (img.exitCode !== 0 || !image) {
+    return { restored: false, note: "could not resolve ai-dev image for the db restore helper" };
+  }
+  const run = await dockerCommand(
+    `run --rm --volumes-from ${ref} -v ${dirname(backupDbPath)}:/backup:ro ${image} ` +
+      `sh -c '${buildDbRestoreShell()}'`,
+    120_000,
+  );
+  if (run.exitCode !== 0) {
+    return { restored: false, note: `opencode.db restore failed (${run.stderr || run.stdout || `exit code ${run.exitCode}`})` };
+  }
+  return { restored: true, note: "opencode.db restored (stale WAL/SHM cleared)" };
+}
+
 interface RollbackOps {
   readonly envFile: string;
   readonly composeFile: string;
@@ -590,6 +676,8 @@ interface RollbackOps {
   readonly composeUp: (subcommand: string) => Promise<ExecResult>;
   /** True when validation failed before compose up, so nothing needs re-running. */
   readonly skipCompose?: boolean;
+  /** Restore opencode.db from the backup (stops ai-dev, atomic swap, WAL cleanup). */
+  readonly restoreDatabase?: (backupDbPath: string) => Promise<DbRestoreResult>;
 }
 
 /** Same usable-base rule as resolveEffectiveCompose: exists, a regular file, size > 0. */
@@ -669,6 +757,27 @@ async function rollbackToBackup(backupPath: string, ops: RollbackOps): Promise<s
   }
   const { effective, note } = effectiveAfterRestore(ops, stagedBaseRestored);
   if (note) errors.push(`overlay restore incomplete (${note})`);
+  // Restore opencode.db before recreating: the failed upgrade may have started
+  // (and migrated) with the new image, so the old binary must boot the schema
+  // it understands. Skipped when validation failed before any recreate (the
+  // database was never touched by a new image) and when the backup predates
+  // database snapshots.
+  if (ops.skipCompose !== true) {
+    const backupDb = join(backupPath, "opencode.db");
+    if (existsSync(backupDb)) {
+      const restore = ops.restoreDatabase ?? defaultRestoreDatabase;
+      try {
+        const result = await restore(backupDb);
+        if (result.restored) {
+          restored.push("opencode.db");
+        } else {
+          errors.push(`opencode.db: ${result.note}`);
+        }
+      } catch (err: unknown) {
+        errors.push(`opencode.db: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
   if (ops.skipCompose === true) {
     if (errors.length > 0) {
       return `partial (restored: ${restored.length > 0 ? restored.join(", ") : "none"}; errors: ${errors.join("; ")})`;
