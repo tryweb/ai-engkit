@@ -1,6 +1,10 @@
 ## [Unreleased]
 
+
+## [2.0.40] - 2026-12-08
+
 ### Added
+- `upgrade-v2.sh` snapshots `opencode.db` with a WAL-safe online backup (`sqlite3 .backup`) during upgrade; `--rollback` restores it atomically and clears `-wal`/`-shm` sidecars so an old binary never boots a migrated database; Admin `runUpgrade`/`rollbackToBackup` carry the same snapshot/restore with injected seams (hermetic tests, no real docker)
 - Domain Compose overlay support on the V2 host path: `upgrade-v2.sh` detects `AI_ENGKIT_COMPOSE_OVERLAY`, validates against the Admin allowlist, stages the upstream base, and recreates base+overlay (service-scoped); `--rollback` restores the overlay file and staged base together; verified against the real ep-design overlay from 197 on host 199
 - Host `Makefile` (`make up/ps/logs/upgrade/rollback/...`) fetched by `install-v2.sh`; overlay-aware once staged (falls back to base-only with a warning)
 - `install-v2.sh` warns when `make` or `jq` is missing (both needed for overlay workflows)
@@ -9,7 +13,6 @@
 
 ### Fixed
 - V2 README rewritten (was mostly V1 content); ARCHITECTURE/TROUBLESHOOTING rewritten for the V2 line; TOOLING/GIT_AUTHENTICATION de-V1ed; DOMAIN_COMPOSE_OVERLAY converted to V2 terms
-
 
 ## [2.0.39] - 2026-12-08
 
@@ -2774,7 +2777,7 @@
 
 ## Format
 
-[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.38...HEAD
+[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.40...HEAD
 [0.3.0]: https://github.com/tryweb/ai-engkit/releases/tag/v0.3.0
 [0.3.3]: https://github.com/tryweb/ai-engkit/compare/v0.3.0...v0.3.3
 [0.5.0]: https://github.com/tryweb/ai-engkit/compare/v0.3.3...v0.5.0
@@ -2992,3 +2995,5 @@
 [2.0.36]: https://github.com/tryweb/ai-engkit/compare/v2.0.35...v2.0.36
 [2.0.37]: https://github.com/tryweb/ai-engkit/compare/v2.0.36...v2.0.37
 [2.0.38]: https://github.com/tryweb/ai-engkit/compare/v2.0.37...v2.0.38
+[2.0.39]: https://github.com/tryweb/ai-engkit/compare/v2.0.38...v2.0.39
+[2.0.40]: https://github.com/tryweb/ai-engkit/compare/v2.0.39...v2.0.40
