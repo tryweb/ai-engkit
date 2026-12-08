@@ -1125,6 +1125,38 @@ v2_prepare_files() {
     [ -f "./admin-data-v2/upgrade-base.yml" ] || : > "./admin-data-v2/upgrade-base.yml"
     [ -f "./admin-data-v2/provider-keys.json" ] || printf '{"providers":{}}\n' > "./admin-data-v2/provider-keys.json"
     chmod 600 ./admin-data-v2/upgrade-base.yml ./admin-data-v2/provider-keys.json 2>/dev/null || true
+    # Migrate a V1 byte-based maintenance policy (watermark{mehr}Bytes)
+    # to the V2 GB schema. V2 only learns this mapping in a later release;
+    # without it the carried-over file fails validation as malformed.
+    # Prefers host jq, falls back to python3 in the V2 image; skips silently
+    # when neither is available (Admin then reports malformed policy).
+    if [ -f "./admin-data-v2/host-maintenance-policy.json" ]; then
+        if command -v jq >/dev/null 2>&1; then
+            if jq -e 'has("watermarkWarnBytes") or has("watermarkCritBytes")' ./admin-data-v2/host-maintenance-policy.json >/dev/null 2>&1; then
+                jq 'if has("watermarkWarnBytes") and (has("watermarkWarnGb") | not) then .watermarkWarnGb = (.watermarkWarnBytes / 1073741824) else . end | if has("watermarkCritBytes") and (has("watermarkCritGb") | not) then .watermarkCritGb = (.watermarkCritBytes / 1073741824) else . end | del(.watermarkWarnBytes, .watermarkCritBytes)' ./admin-data-v2/host-maintenance-policy.json > ./admin-data-v2/host-maintenance-policy.json.tmp 2>/dev/null \
+                    && mv ./admin-data-v2/host-maintenance-policy.json.tmp ./admin-data-v2/host-maintenance-policy.json \
+                    && ok "Host maintenance policy migrated (bytes to GB)" \
+                    || rm -f ./admin-data-v2/host-maintenance-policy.json.tmp
+            fi
+        else
+            if docker run --rm --user 0:0 -v "$(pwd)/admin-data-v2:/d" --entrypoint python3 "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" -c "
+import json
+p = '/d/host-maintenance-policy.json'
+d = json.load(open(p))
+changed = False
+for old_key, new_key in [('watermarkWarnBytes', 'watermarkWarnGb'), ('watermarkCritBytes', 'watermarkCritGb')]:
+    if old_key in d and new_key not in d:
+        d[new_key] = d.pop(old_key) / 1073741824
+        changed = True
+if changed:
+    json.dump(d, open(p, 'w'), indent=2)
+    print('migrated')
+" 2>/dev/null | grep -q migrated; then
+                ok "Host maintenance policy migrated (bytes to GB)"
+            fi
+        fi
+        chmod 600 ./admin-data-v2/host-maintenance-policy.json 2>/dev/null || true
+    fi
     # Overlay carry-over: the overlay file extends only ai-dev, so the same
     # file is valid for the V2 stack. Resolve, validate, and attach it.
     # The ref is also carried into .env.v2 so future V2 upgrades keep it.
