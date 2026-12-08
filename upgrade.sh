@@ -298,10 +298,11 @@ backup_files() {
     fi
 
     # ── Snapshot native routing config (V1→V2 upgrade input) ──
-    if docker cp "${dev_ref}:/home/devuser/.config/opencode/routing.json" "${backup_dir}/routing.json" 2>/dev/null; then
-        chmod 600 "${backup_dir}/routing.json"
+    if docker cp "${dev_ref}:/home/devuser/.config/opencode/routing.json" "${backup_dir}/routing.json" 2>/dev/null \
+        && chmod 600 "${backup_dir}/routing.json" 2>/dev/null; then
         ok "routing.json → ${backup_dir}/routing.json"
     else
+        rm -f "${backup_dir}/routing.json"
         info "routing.json not found (OMO line without native routing), skipping snapshot"
     fi
 

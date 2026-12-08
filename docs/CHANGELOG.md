@@ -1,6 +1,19 @@
 ## [Unreleased]
 
 
+## [1.27.0] - 2026-12-08
+
+### Added
+- V1 to V2 upgrade path (`upgrade.sh --to-v2`): readiness gate (OMO-to-native migration, V2 image, ports, volumes, disk), backup of compose/env/settings plus `routing.json` and WAL-safe `opencode.db` snapshot, copy-based switch into `v2_*-v2` volumes, health wait, and rollback by restarting untouched V1
+- `--to-v2 --reuse-ports`: run V2 on the V1 ports (8000/8080) instead of 8002/8082; V1 stops first with a pre-stop backup fallback for the DB snapshot
+- Overlay-aware V1 to V2 switch: a configured single overlay is validated against the V2 base, carried into `.env.v2`, and attached to the V2 stack
+- Helper-container DB snapshot fallback when ai-dev lacks sqlite3 (V1 volume mounted read-only via a scratch volume; V1 data never mounted writable)
+- Admin: `GET /api/upgrade/v2-readiness` eligibility endpoint and V2 readiness card on the OpenChamber settings page (UI reports only; the switch runs from the host script)
+- Standard V1 to V2 procedure documented in README (migrate first, copy don't move, UI checks while the host script switches)
+
+### Fixed
+- Treat empty lean-ctx validate output as inconclusive instead of malformed
+
 ## [1.26.5] - 2026-12-07
 
 ### Added
