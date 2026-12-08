@@ -1,6 +1,24 @@
 ## [Unreleased]
 
 
+## [1.28.0] - 2026-12-09
+
+### Added
+- `upgrade.sh --to-v2 --auto-migrate`: run the one-way OMO→native migration via the Admin API when the migrate gate fails, then continue unattended
+- Migrate all OMO agent models to `routing.json` (was: general/plan only); `models[]` chains contribute their first entry
+- Migrate V1 provider API keys into the V2 credential store after the switch (`integration.connect.key`; OAuth must be reconnected manually)
+- Carry the `admin-data` registry (provider keys, git-hosting auth, scheduler and policy state) into `admin-data-v2`, excluding line-specific files
+- Copy the full `opencode-data` volume (auth.json, storage) before swapping in the DB snapshot, so credentials survive the switch
+
+### Fixed
+- Carry `CENTER_URL`/`CENTER_TOKEN`/`AGENT_ID` (and CA fields) into generated `.env.v2`
+- Only pin `AI_ENGKIT_VERSION` when the target is a formal tag; otherwise track the channel (a bare `v2` breaks the Admin version selector)
+- Helper-container DB snapshot now passes `--entrypoint sqlite3` (was swallowed by the image entrypoint)
+- Restore the `backup_files` directory echo consumed by `--reuse-ports` pre-stop backup capture
+- Clean up just-created `v2_*` volumes when the DB snapshot refuses the switch, so a re-run passes the gate
+- Convert byte-based maintenance policy watermarks to GB during carry-over
+- Remove the V2 readiness card from Admin UI (upgrade runs on host only; the status API stays for automation)
+
 ## [1.27.0] - 2026-12-08
 
 ### Added
