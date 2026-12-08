@@ -1,6 +1,17 @@
 ## [Unreleased]
 
 
+## [2.0.42] - 2026-12-08
+
+### Changed
+- Single-source V2 version pins in Dockerfile ARG defaults (compose build
+  args are now bare passthrough keys; Dockerfile is the only edit point).
+- Upgrade OpenCode CLI from 2.4.5 to 2.4.6.
+- Upgrade OpenChamber from 2.9.0 to 2.9.1 (update-guard whitelist extended
+  to 2.9.1, anchors verified against the published tarball).
+- Upgrade GitLab CLI from 1.135.0 to 1.136.0.
+- Upgrade lean-ctx from 3.12.14 to 3.12.15 (upstream #2309 symlink segfault fix).
+
 ## [2.0.41] - 2026-12-09
 
 ### Fixed
@@ -2782,7 +2793,7 @@
 
 ## Format
 
-[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.40...HEAD
+[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.42...HEAD
 [0.3.0]: https://github.com/tryweb/ai-engkit/releases/tag/v0.3.0
 [0.3.3]: https://github.com/tryweb/ai-engkit/compare/v0.3.0...v0.3.3
 [0.5.0]: https://github.com/tryweb/ai-engkit/compare/v0.3.3...v0.5.0
@@ -3002,3 +3013,5 @@
 [2.0.38]: https://github.com/tryweb/ai-engkit/compare/v2.0.37...v2.0.38
 [2.0.39]: https://github.com/tryweb/ai-engkit/compare/v2.0.38...v2.0.39
 [2.0.40]: https://github.com/tryweb/ai-engkit/compare/v2.0.39...v2.0.40
+[2.0.41]: https://github.com/tryweb/ai-engkit/compare/v2.0.40...v2.0.41
+[2.0.42]: https://github.com/tryweb/ai-engkit/compare/v2.0.41...v2.0.42
