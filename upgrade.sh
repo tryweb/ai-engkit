@@ -1081,7 +1081,14 @@ v2_prepare_files() {
                 val="$(grep -E "^(export[[:space:]]+)?${key}=" .env 2>/dev/null | tail -n1 | cut -d= -f2- || true)"
                 [ -n "$val" ] && echo "${key}=${val}"
             done
-            echo "AI_ENGKIT_VERSION=v2"
+            # Pin the V2 version only when the target is a formal release
+            # tag (v2.x.y). A channel ref like :v2 is not a valid configured
+            # version (Admin warns "not in the discovered release list"), so
+            # leave the key out and let compose track the channel default.
+            case "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" in
+                *:v2.*.*)
+                    echo "AI_ENGKIT_VERSION=${V2_IMAGE_REF##*:}" ;;
+            esac
         } > "$V2_ENV_FILE"
         chmod 600 "$V2_ENV_FILE"
         ok "${V2_ENV_FILE} generated (review passwords and ports before proceeding)"
