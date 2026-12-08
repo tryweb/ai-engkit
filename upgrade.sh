@@ -1167,17 +1167,21 @@ v2_create_volumes() {
             || fail "Failed to copy ai-engkit_workspace to v2_workspace-v2"
         ok "${V1_VOL_PREFIX}_workspace → v2_workspace-v2"
     fi
-    # opencode.db: online snapshot so the copy is consistent under WAL.
-    # In --reuse-ports mode V1 is already stopped, so fall back to the
-    # pre-stop backup snapshot instead of a fresh snapshot.
+    # opencode-data: copy the whole volume first (auth.json, storage, etc.
+    # are the OpenCode credential/data store), then replace opencode.db
+    # with a fresh WAL-safe snapshot and drop stale WAL/SHM sidecars.
     docker volume create "v2_opencode-data-v2" >/dev/null
+    docker run --rm -v "${V1_VOL_PREFIX}_opencode-data:/s:ro" -v "v2_opencode-data-v2:/d" alpine sh -c "cp -a /s/. /d/" \
+        || fail "Failed to copy ${V1_VOL_PREFIX}_opencode-data to v2_opencode-data-v2"
+    ok "${V1_VOL_PREFIX}_opencode-data → v2_opencode-data-v2"
+    rm -f /tmp/opencode.db.tov2
     if db_snapshot_to "/tmp/opencode.db.tov2"; then
-        docker run --rm -v "v2_opencode-data-v2:/d" -v "/tmp/opencode.db.tov2:/s.db:ro" alpine sh -c "cp /s.db /d/opencode.db" \
+        docker run --rm -v "v2_opencode-data-v2:/d" -v "/tmp/opencode.db.tov2:/s.db:ro" alpine sh -c "cp /s.db /d/opencode.db && rm -f /d/opencode.db-wal /d/opencode.db-shm" \
             && ok "opencode.db snapshotted → v2_opencode-data-v2" \
             || fail "Failed to place opencode.db snapshot into v2_opencode-data-v2"
         rm -f "/tmp/opencode.db.tov2"
     elif [ -n "${V1_DB_BACKUP:-}" ] && [ -f "$V1_DB_BACKUP" ]; then
-        docker run --rm -v "v2_opencode-data-v2:/d" -v "${V1_DB_BACKUP}:/s.db:ro" alpine sh -c "cp /s.db /d/opencode.db" \
+        docker run --rm -v "v2_opencode-data-v2:/d" -v "${V1_DB_BACKUP}:/s.db:ro" alpine sh -c "cp /s.db /d/opencode.db && rm -f /d/opencode.db-wal /d/opencode.db-shm" \
             && ok "opencode.db restored from pre-stop backup → v2_opencode-data-v2" \
             || fail "Failed to place backup opencode.db into v2_opencode-data-v2"
     else
