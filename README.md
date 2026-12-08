@@ -112,6 +112,35 @@ Host `upgrade.sh` backups use `backup_<TIMESTAMP>/` and print the corresponding 
 
 V2 (OpenCode 2 + OpenChamber 2) ships from the `v2` branch with disjoint `-v2` volumes and ports 8002/8082 — see the [V2 README](https://github.com/tryweb/ai-engkit/blob/v2/README.md) for install, host maintenance (`make`), and one-click rollback.
 
+### Upgrading V1 to V2 (standard procedure)
+
+V1 → V2 is a one-way line switch, not a routine upgrade. It is executed by the
+host script only; the Admin UI reports eligibility but never performs the switch.
+
+1. **Migrate OMO to native first (required).** In Admin, check the agent line;
+   if it reports the OMO line, run the one-way migration
+   (`POST /api/openchamber/migrate-to-native` with `{confirm:true}`) and
+   confirm it reports `migrated: true`. `upgrade.sh --to-v2` refuses to run
+   otherwise — a V2 boot would silently drop every OMO model assignment.
+2. **Check eligibility.** In Admin, `GET /api/upgrade/v2-readiness` must report
+   `eligible: true`. It blocks on: unmigrated OMO line, unreachable V2 image,
+   occupied V2 ports, conflicting `v2_*-v2` volumes, or low disk.
+3. **Run the switch from the install directory:**
+   ```bash
+   ./upgrade.sh --to-v2                 # V2 on 8002/8082, V1 keeps running until V2 is healthy (zero downtime)
+   ./upgrade.sh --to-v2 --reuse-ports  # V2 on 8000/8080 instead; V1 stops first (downtime expected)
+   ```
+   The script backs up compose/env/settings plus `routing.json` and a WAL-safe
+   `opencode.db` snapshot, copies (never moves) V1 state into `v2_*-v2`
+   volumes, starts the V2 stack, waits for health, then stops V1. A configured
+   single overlay is validated against the V2 base and carried over.
+4. **Verify.** V2 answers on its ports, `opencode.db` opens cleanly, and the
+   migrated sessions/messages are readable. V1 volumes were never written, so
+   rollback is a restart: stop the V2 project (`docker compose -p v2 down`)
+   and start V1 (`docker compose up -d`).
+5. **Promote clients.** Point bookmarks, reverse proxies, and firewall rules at
+   the V2 ports (skip when `--reuse-ports` kept 8000/8080).
+
 ### Domain Compose overlay
 
 Domain deployments can preserve one local Compose overlay across upgrades, restarts, and maintenance recreates by setting `AI_ENGKIT_COMPOSE_OVERLAY` in `.env`. The overlay is validated before any recreate and may only extend the `ai-dev` service (environment, networks, named volumes, labels, healthcheck); it cannot change the image, ports, privilege settings, Docker socket mounts, or the Admin/domain worker services. The host `upgrade.sh` path is overlay-aware: it requires `jq`, validates the target base and overlay on the host, backs up the current effective inputs, and then recreates `ai-admin` and `ai-dev` from the base-plus-overlay configuration without silently falling back to base-only. The Admin API reports overlay status; there is no overlay editor or UI warning flow. See [Domain Compose Overlay](./docs/DOMAIN_COMPOSE_OVERLAY.md).
