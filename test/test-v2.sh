@@ -33,11 +33,19 @@ cell1() {
   docker exec ai-engkit-v2dev rm -rf /home/devuser/workspace/.opencode/agents
   docker cp "${repo_root}/.opencode/agents" ai-engkit-v2dev:/home/devuser/workspace/.opencode/agents
 
-  # Derive the expected CLI version from the V2 compose pin so a version bump
-  # does not need a matching edit here (the image must match what compose ships).
-  local expected_cli
-  expected_cli="$(sed -nE 's/.*OPENCODE_CLI_VERSION:-([0-9][0-9.]*)\}.*/\1/p' \
-    "${repo_root}/docker-compose.v2.dev.yml" | head -1)"
+  # Derive the expected CLI version from the Dockerfile default (the V2
+  # compose file forwards bare build-arg keys, so the Dockerfile ARG is the
+  # single source of truth; an explicit host env override still wins at build
+  # time, but the test asserts the default path). Resolve one level of
+  # ${OTHER_ARG} indirection the same way Docker does.
+  local expected_cli _ref
+  expected_cli="$(awk -F= '/^ARG OPENCODE_CLI_VERSION=/{print $2; exit}' "${repo_root}/Dockerfile")"
+  case "$expected_cli" in
+    '${'*'}')
+      _ref="${expected_cli#\$\{}"; _ref="${_ref%\}}"
+      expected_cli="$(awk -F= -v k="$_ref" '$0 ~ "^ARG "k"=" {print $2; exit}' "${repo_root}/Dockerfile")"
+      ;;
+  esac
   test -n "$expected_cli"
   docker exec ai-engkit-v2dev opencode --version 2>&1 | grep -qF "$expected_cli"
   echo "PASS: opencode ${expected_cli} in V2 container"

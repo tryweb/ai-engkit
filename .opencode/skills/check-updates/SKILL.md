@@ -33,8 +33,8 @@ git branch --show-current
   `V2_BRANCH` repository variable — see
   `docs/knowledge/tooling/v2-branch-wiring.md`) → V2 mode: prefix every
   `check-versions.sh` invocation with `CHECK_V2_LINE=1`. In V2 mode the script
-  resolves `OPENCODE_CLI_PACKAGE`/`OPENCODE_CLI_VERSION`/`OPENCHAMBER_VERSION`
-  from `docker-compose.v2.dev.yml` build args (the V2 line's effective pins) and
+  resolves pins from the Dockerfile `ARG` defaults (single source of truth;
+  the compose file forwards bare build-arg keys) and
   **skips `OH_MY_OPENAGENT_VERSION` entirely** (D1: the v2 line carries no OMO
   runtime). Without the prefix you get V1 defaults, including two false
   positives (`opencode-ai` 1.x track, OMO bump) and one hidden true positive
@@ -161,15 +161,11 @@ aligned avoids stale IDE validation after the plugin moves forward.
 
 ### 3b. Apply Updates on the V2 line
 
-`OPENCODE_CLI_VERSION`, `OPENCHAMBER_VERSION` (and their dependents) live in
-`docker-compose.v2.dev.yml` build args on the v2 line, not in Dockerfile defaults.
-Use these patterns (values from `check-versions.sh json` in V2 mode):
-
-```bash
-# Format: - NAME=${NAME:-default}  →  replace the default after :-
-sed -i -E "s/^([[:space:]]*-[[:space:]]*OPENCODE_CLI_VERSION=.*:-)[^}]+(\})/\1${LATEST}\2/" docker-compose.v2.dev.yml
-sed -i -E "s/^([[:space:]]*-[[:space:]]*OPENCHAMBER_VERSION=)[^[:space:]]+/\1${LATEST}/" docker-compose.v2.dev.yml
-```
+Version pins are single-sourced from the Dockerfile `ARG` defaults; the v2
+compose file forwards bare build-arg keys (host env wins when set, Dockerfile
+default otherwise). **Do not add version defaults to the compose file** — bump
+the Dockerfile `ARG` exactly as in §3 (same `sed` flow), and leave
+`docker-compose.v2.dev.yml` untouched (its bare keys need no edit).
 
 After changing `OPENCHAMBER_VERSION`, re-run `check-versions.sh json` in V2
 mode: the `BUN_VERSION` target derives from the new OpenChamber tag. Also
@@ -269,7 +265,8 @@ If confirmed:
 ```bash
 # Build a commit message listing what was updated
 # Example: "feat: bump OpenCode 1.18.3 → 1.18.4, glab 1.108.0 → 1.109.0"
-# V2 line: stage docker-compose.v2.dev.yml instead of (or in addition to) Dockerfile.
+# V2 line: version pins live only in the Dockerfile; stage it (compose file
+# needs no version edits — its build args are bare passthrough keys).
 git add Dockerfile
 git commit -m "feat: <summary of what was updated>"
 ```

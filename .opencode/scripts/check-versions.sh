@@ -53,15 +53,18 @@ set -uo pipefail
 DOCKERFILE="${DOCKERFILE:-Dockerfile}"
 TIMEOUT="${CHECK_VERSIONS_TIMEOUT:-15}"
 
-# V2-line mode: CHECK_V2_LINE=1 makes the V2 line the source of truth for
-# pins the V2 compose file overrides (opencode CLI package/version,
-# OpenChamber), and drops the OMO pin (D1: v2 carries no OMO runtime).
-# Default (unset/empty) = V1 behavior, byte-identical output to before.
+# V2-line mode: CHECK_V2_LINE=1 drops the OMO pin (D1: v2 carries no OMO
+# runtime). Version pins stay single-sourced from the Dockerfile ARG defaults:
+# the v2 compose file forwards bare build-arg keys, so compose_arg() returns
+# empty for them and every lookup falls back to the Dockerfile (a host env
+# override still wins at build time, but the checked-in default lives in one
+# place). Default (unset/empty) = V1 behavior, byte-identical output to before.
 V2_LINE="${CHECK_V2_LINE:-}"
 COMPOSE_V2="${CHECK_COMPOSE_FILE:-docker-compose.v2.dev.yml}"
 
-# compose_arg NAME → default value from "- NAME=${NAME:-default}" or
-# "- NAME=value" lines in the v2 compose file; empty when absent.
+# compose_arg NAME → value from "- NAME=value" / "- NAME=${NAME:-default}"
+# lines in the v2 compose file; empty for bare "- NAME" passthrough keys
+# (intentional: the Dockerfile default is authoritative) or when absent.
 compose_arg() {
     local name="$1" line val
     line=$(grep -E "^[[:space:]]*-[[:space:]]*${name}=" "$COMPOSE_V2" 2>/dev/null | head -1) || true
