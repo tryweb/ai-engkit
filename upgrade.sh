@@ -942,9 +942,8 @@ check_v2_readiness() {
 # ──────────────────────────────────────────────────────────
 # V1→V2 switch: copy (never move) V1 state into V2 volumes, then start
 # the V2 stack. V1 volumes are only ever read, so a failed switch rolls
-# back to `docker compose up -d` on the untouched V1 stack.
-# Base-only for now: a configured overlay refuses (fail-closed) until
-# overlay-aware switch lands.
+# back to `docker compose up -d` on the untouched V1 stack. A configured
+# single overlay is validated against the V2 base and carried over.
 # ──────────────────────────────────────────────────────────
 V2_COMPOSE_FILE="docker-compose.v2.yml"
 V2_ENV_FILE=".env.v2"
@@ -960,9 +959,6 @@ V2_COPY_VOLUMES="opencode-config lean-ctx-data lean-ctx-state lean-ctx-config op
 
 v2_prepare_files() {
     header "V1→V2: Preparing V2 Files"
-    if [ -n "$(grep -E '^(export[[:space:]]+)?AI_ENGKIT_COMPOSE_OVERLAY=' .env 2>/dev/null | tail -n1 | cut -d= -f2 | tr -d ' "' || true)" ]; then
-        fail "AI_ENGKIT_COMPOSE_OVERLAY is set: overlay-aware V1→V2 switch is not implemented yet. Unset it (base-only) or wait for overlay support."
-    fi
     if [ ! -f "$V2_COMPOSE_FILE" ]; then
         info "Fetching ${V2_COMPOSE_FILE} from the v2 line..."
         download "${V2_LINE_URL}/${V2_COMPOSE_FILE}" "${V2_COMPOSE_FILE}.new" \
@@ -990,10 +986,31 @@ v2_prepare_files() {
     else
         ok "${V2_ENV_FILE} present (reusing)"
     fi
+    # Overlay carry-over: the overlay file extends only ai-dev, so the same
+    # file is valid for the V2 stack. Resolve, validate, and attach it.
+    # The ref is also carried into .env.v2 so future V2 upgrades keep it.
+    if [ "$OVERLAY_ACTIVE" = "1" ]; then
+        overlay_resolve_host_path
+        if ! grep -qE '^(export[[:space:]]+)?AI_ENGKIT_COMPOSE_OVERLAY=' "$V2_ENV_FILE" 2>/dev/null; then
+            echo "AI_ENGKIT_COMPOSE_OVERLAY=${OVERLAY_REF}" >> "$V2_ENV_FILE"
+        fi
+        local overlay_json
+        overlay_json="$(docker compose -f "$V2_COMPOSE_FILE" -f "$OVERLAY_HOST" config --format json 2>/dev/null)" \
+            || fail "Overlay ${OVERLAY_REF} does not render against ${V2_COMPOSE_FILE}; fix it before --to-v2."
+        overlay_assert_allowlist "$overlay_json" \
+            || fail "Overlay ${OVERLAY_REF} violates the single-overlay allowlist: ${OVERLAY_VALIDATION_ERROR}"
+        printf '%s' "$overlay_json" | jq -e '.services["ai-dev"] != null' >/dev/null 2>&1 \
+            || fail "Overlay ${OVERLAY_REF} yields no ai-dev service against ${V2_COMPOSE_FILE}."
+        ok "Overlay ${OVERLAY_REF} validated against V2 base"
+    fi
 }
 
 v2_dc() {
-    docker compose --env-file "$V2_ENV_FILE" -f "$V2_COMPOSE_FILE" -p "$V2_PROJECT" "$@"
+    if [ "$OVERLAY_ACTIVE" = "1" ] && [ -n "$OVERLAY_HOST" ]; then
+        docker compose --env-file "$V2_ENV_FILE" -f "$V2_COMPOSE_FILE" -f "$OVERLAY_HOST" -p "$V2_PROJECT" "$@"
+    else
+        docker compose --env-file "$V2_ENV_FILE" -f "$V2_COMPOSE_FILE" -p "$V2_PROJECT" "$@"
+    fi
 }
 
 v2_create_volumes() {
