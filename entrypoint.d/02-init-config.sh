@@ -74,7 +74,8 @@ leanctx_runtime_config_is_malformed() {
     esac
     validation_output="$(lean-ctx config validate 2>&1)" && return 1
     # A crashed validator (e.g. SIGSEGV on a symlinked config, observed on
-    # 3.12.14: exit 139 with empty output) proves nothing about the file.
+    # 3.12.14 / yvgude/lean-ctx#2309, fixed upstream in 3.12.15: exit 139
+    # with empty output) proves nothing about the file.
     # Treat it as "cannot determine" so ensure falls back to cleanup+backfill
     # instead of wiping the runtime config with a reseed.
     if [ -z "$validation_output" ]; then return 2; fi

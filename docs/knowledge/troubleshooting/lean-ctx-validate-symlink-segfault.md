@@ -1,4 +1,4 @@
-# lean-ctx `config validate` Segfaults on Symlinked config.toml (3.12.14)
+# lean-ctx `config validate` Segfaults on Symlinked config.toml (3.12.14; fixed in 3.12.15)
 
 ## Context
 
@@ -45,7 +45,8 @@ still validates OK for real files).
   `ln -sf` for the XDG config. Validate only predicates on that snapshot;
   all mutations use `LEANCTX_RUNTIME_CONFIG`, so the copy never goes stale.
 - Upstream: filed as `yvgude/lean-ctx#2309` (open, no response at time of
-  writing); the local fail-safe stands regardless of upstream action.
+  writing — fixed upstream in `3.12.15` (2026-12-08); the local fail-safe
+  stands regardless as defense-in-depth.
 
 ## Why It Works
 
@@ -63,7 +64,21 @@ still validates OK for real files).
   malformed TOML first when `/opt/admin/node_modules/smol-toml` exists) is
   unaffected.
 - If upstream fixes the segfault, the empty-output branch simply never
-  fires; no cleanup needed.
+  fires; no cleanup needed. (Confirmed: fixed in 3.12.15 — migration-inside-
+  migration recursion; fixed releases print a one-time "config migration
+  paused" notice for out-of-$HOME symlink targets instead of crashing.
+  Keep the branch: a silent crash is still "cannot determine", per upstream.)
+
+## Upstream Fix (3.12.15, 2026-12-08)
+
+- Root cause: config load runs a one-time format migration + write-back; the
+  `allow_symlink_roots` lookup before writing through an out-of-$HOME symlink
+  re-loaded the config and re-entered the same migration → stack overflow
+  (Linux: bare SIGSEGV exit 139; macOS: "thread 'main' has overflowed its stack").
+- Coordinated action: bump `Dockerfile` `ARG LEANCTX_VERSION` to `3.12.15`;
+  no entrypoint logic change needed — fail-safe + `cp`-in-test stay as
+  defense-in-depth. `LEAN_CTX_ALLOW_SYMLINK_ROOTS` / `allow_symlink_roots`
+  only become usable for write-through from the fixed release on.
 
 ## Evidence
 

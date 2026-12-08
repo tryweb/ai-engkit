@@ -29,7 +29,8 @@ run_ensure() {
   # `lean-ctx config validate` reads it, not the host's real lean-ctx config.
   mkdir -p "$root/xdg/lean-ctx"
   # Copy, not symlink: lean-ctx 3.12.14 segfaults (exit 139, no output) when
-  # validating a symlinked config. Validate only predicates on this snapshot;
+  # validating a symlinked config (yvgude/lean-ctx#2309, fixed in 3.12.15).
+  # Keep the copy even after the fix: validate only predicates on this snapshot;
   # all mutations use LEANCTX_RUNTIME_CONFIG, so the copy never goes stale.
   cp "$root/config.toml" "$root/xdg/lean-ctx/config.toml"
   XDG_CONFIG_HOME="$root/xdg" LEANCTX_BASELINE_CONFIG="$root/default.toml" LEANCTX_RUNTIME_CONFIG="$root/config.toml" bash "$ensure_source"
