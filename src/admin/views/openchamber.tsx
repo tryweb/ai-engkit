@@ -41,12 +41,6 @@ export function OpenChamberSettingsPage() {
           </div>
           <p id="agent-line-status" class="text-sm text-muted" role="status" />
         </div>
-        <div class="card" style="max-width:720px;margin-top:16px;">
-          <h3 style="margin-bottom:8px;">V2 upgrade readiness</h3>
-          <p class="text-sm text-muted" style="margin-bottom:12px;">V1 to V2 upgrades run from the host script (<code>upgrade.sh --to-v2</code>), never from this page. This panel only reports whether the host upgrade is eligible.</p>
-          <p id="v2-readiness-current" class="text-sm" role="status">Loading V2 readiness...</p>
-          <p id="v2-readiness-status" class="text-sm text-muted" role="status" />
-        </div>
         <script>{html`
           const settingsToggle = document.getElementById("update-notifications");
           const settingsButton = document.getElementById("save-settings");
@@ -150,27 +144,6 @@ export function OpenChamberSettingsPage() {
 
           loadOpenChamberSettings();
           loadAgentLine();
-          loadV2Readiness();
-
-          async function loadV2Readiness() {
-            const current = document.getElementById("v2-readiness-current");
-            const status = document.getElementById("v2-readiness-status");
-            try {
-              const response = await fetch("/api/upgrade/v2-readiness");
-              const data = await response.json();
-              if (!response.ok && response.status !== 200) throw new Error(data.error || data.reason || "Failed to load V2 readiness");
-              if (data.eligible === true) {
-                current.textContent = "Eligible for V1 to V2 upgrade.";
-                status.textContent = "On the Docker host, run: ./upgrade.sh --to-v2 (backs up, copies state to V2 volumes, starts the V2 stack).";
-              } else {
-                current.textContent = "Not eligible for V1 to V2 upgrade.";
-                status.textContent = data.reason || "See upgrade.sh --to-v2 output for details.";
-              }
-            } catch (error) {
-              current.textContent = "V2 readiness unavailable.";
-              status.textContent = error instanceof Error ? error.message : "Failed to load V2 readiness";
-            }
-          }
         `}</script>
       </div>
     </Layout>
