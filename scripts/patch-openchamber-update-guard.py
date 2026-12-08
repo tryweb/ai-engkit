@@ -467,6 +467,14 @@ VERSION_PATCHES: dict[str, tuple[Patch, ...]] = {
     # with the module's own check_version/classify: all three anchors unique,
     # all classify as apply.
     "2.9.0": PATCHES_V2_8_0,
+    # 2.9.1 keeps the v2.8 source shape: all three anchors unique, all
+    # classify as apply (verified against the published
+    # @openchamber/web@2.9.1 tarball, shasum
+    # 17b5f2ac78a53c3fe20c8dd1a91fbbdc5350fb387c1f5e3cc756528469f0be4e,
+    # with the module's own check_version/classify). Route sets identical to
+    # 2.9.0 (no new update/upgrade endpoints); CLI still funnels through the
+    # guarded executeUpdate.
+    "2.9.1": PATCHES_V2_8_0,
 }
 
 
