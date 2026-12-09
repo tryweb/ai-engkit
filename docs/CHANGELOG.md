@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+### Fixed
+- Session-idle probe tries all candidate ports (managed-opencode registry plus live `opencode serve` process) instead of trusting only the registry file, which goes stale across restarts and blocked DB maintenance at the quiesce step; also fixed the pgrep fallback for busybox grep
+
 
 ## [2.0.42] - 2026-12-08
 
