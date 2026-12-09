@@ -19,6 +19,7 @@ type DepsState = {
   baseSource: string | null;
   effective: EffectiveCompose;
   helperImage: string;
+  pinnedVersion: string;
   throwOnProject: Error | null;
   throwOnBind: Error | null;
   runCommandResults: ExecResult[];
@@ -33,6 +34,7 @@ function createDeps(overrides: Partial<AdminRoutesDeps> = {}): { deps: AdminRout
     baseSource: "/host/compose.yml",
     effective: noOverlayEffective,
     helperImage: "ghcr.io/tryweb/ai-engkit:v2.0.27",
+    pinnedVersion: "v2.0.27",
     throwOnProject: null,
     throwOnBind: null,
     runCommandResults: [],
@@ -64,6 +66,7 @@ function createDeps(overrides: Partial<AdminRoutesDeps> = {}): { deps: AdminRout
     },
     resolveEffectiveAiAdmin: () => state.effective,
     resolveHelperImage: () => state.helperImage,
+    resolvePinnedVersion: () => state.pinnedVersion,
     getAiDevUptime: async () => 1234,
     ...overrides,
   };
@@ -138,6 +141,13 @@ describe("POST /api/admin/restart — bind-source preflight", () => {
     const fIdx = args.indexOf("-f");
     expect(args[fIdx + 1]).toBe("/host/compose.yml");
     expect(args).toContain("ai-admin");
+    // The pin travels as helper shell env so the inner compose interpolates
+    // the same tag (shell wins over --env-file); inner up must never pull.
+    const envFlagIdx = args.indexOf("-e");
+    expect(envFlagIdx).toBeGreaterThan(-1);
+    expect(args[envFlagIdx + 1]).toBe("AI_ENGKIT_VERSION=v2.0.27");
+    const upIdx = args.indexOf("up");
+    expect(args.slice(upIdx)).toEqual(["up", "-d", "--pull", "never", "--force-recreate", "ai-admin"]);
     expect(args).not.toContain("--project-directory");
     expect(state.runCommandCalls[0].timeout).toBe(120_000);
   });
@@ -330,6 +340,7 @@ describe("POST /api/admin/restart — bind-source preflight", () => {
       baseSource: "/host/compose.yml",
       effective: noOverlayEffective,
       helperImage: "ghcr.io/tryweb/ai-engkit:v2.0.27",
+      pinnedVersion: "v2.0.27",
       throwOnProject: null,
       throwOnBind: null,
       runCommandResults: [],
@@ -355,6 +366,7 @@ describe("POST /api/admin/restart — bind-source preflight", () => {
       },
       resolveEffectiveAiAdmin: () => state.effective,
       resolveHelperImage: () => state.helperImage,
+      resolvePinnedVersion: () => state.pinnedVersion,
     };
     const app = createAdminRoutes(deps);
 

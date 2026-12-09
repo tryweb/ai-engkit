@@ -10,7 +10,7 @@ import {
   runCommand,
 } from "../lib/docker";
 import { PASSWORD_KEYS } from "../lib/env-schema";
-import { resolveImageRef } from "../lib/image-ref";
+import { resolveImageRef, resolvePinnedVersion } from "../lib/image-ref";
 import { readEnvFile, resolveEnvPath, upsertEnvVar as upsertRealEnvVar } from "../lib/env";
 import { KEY_MATERIAL_PATTERN, readSanitizedGlobalConfig, setGlobalConfig as realSetGlobalConfig } from "../lib/git-config";
 import { logoutGh as realLogoutGh, startDeviceFlow as realStartDeviceFlow, type DeviceFlowInfo } from "../lib/gh-auth";
@@ -2025,9 +2025,16 @@ export function createRealCommandDeps(
             // Recreate ai-admin from a helper container (mirroring
             // POST /api/admin/restart): compose run in-place stops the very
             // container executing it, killing the agent mid-recreate.
+            // The pin travels as helper shell env so the inner `compose up`
+            // interpolates the same tag the helper image resolved from; the
+            // inner --pull never keeps it off the registry (the explicit pull
+            // above already fetched the pin best-effort).
+            const pinnedVersion = resolvePinnedVersion();
             const helperArgs = [
               "docker", "run", "--rm", "--user", "0",
+              "--pull=never",
               "--entrypoint", "/usr/local/bin/docker",
+              "-e", `AI_ENGKIT_VERSION=${pinnedVersion}`,
               "-v", `${envSource}:${envSource}:ro`,
               "-v", `${baseSource}:${baseSource}:ro`,
               "-v", "/var/run/docker.sock:/var/run/docker.sock",
@@ -2040,7 +2047,7 @@ export function createRealCommandDeps(
             helperArgs.push(
               "--env-file", envSource,
               "-f", baseSource,
-              "up", "-d", "--force-recreate", "ai-admin",
+              "up", "-d", "--pull", "never", "--force-recreate", "ai-admin",
             );
             const helperResult = await runHostCommand(helperArgs, 120_000);
             return helperResult.exitCode === 0

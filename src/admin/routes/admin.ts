@@ -4,7 +4,7 @@ import type { ExecResult } from "../lib/docker";
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { readEnvFile, resolveEnvPath } from "../lib/env";
-import { resolveImageRef } from "../lib/image-ref";
+import { resolveImageRef, resolvePinnedVersion } from "../lib/image-ref";
 import {
   resolveEffectiveCompose,
   resolveOverlay,
@@ -19,6 +19,7 @@ export interface AdminRoutesDeps {
   readonly schedule: (fn: () => void, delayMs: number) => void;
   readonly resolveEffectiveAiAdmin: () => EffectiveCompose;
   readonly resolveHelperImage?: () => string;
+  readonly resolvePinnedVersion?: () => string;
   readonly resolveEnvFile?: () => string;
   readonly getAiDevUptime?: () => Promise<number | null>;
 }
@@ -32,6 +33,7 @@ const REAL_DEPS: AdminRoutesDeps = {
   },
   resolveEffectiveAiAdmin: () => resolveEffectiveCompose(resolveOverlay({ readEnv: readEnvFile })),
   resolveHelperImage: resolveImageRef,
+  resolvePinnedVersion,
   resolveEnvFile: resolveEnvPath,
   getAiDevUptime,
 };
@@ -157,6 +159,11 @@ export function createAdminRoutes(overrides: Partial<AdminRoutesDeps> = {}): Hon
     const resolvedBase = baseSource;
     const resolvedProject = project;
     const helperImage = (deps.resolveHelperImage ?? resolveImageRef)();
+    // Single source of truth for the tag: the helper container inherits the
+    // pin as shell env so the inner `compose up` interpolates
+    // `${AI_ENGKIT_VERSION:-v2}` to the same tag (shell wins over
+    // --env-file). Empty keeps the stable-channel/:v2 semantics.
+    const pinnedVersion = (deps.resolvePinnedVersion ?? resolvePinnedVersion)();
     const helperName = `ai-engkit-admin-restart-${crypto.randomUUID()}`;
     const projectDirectory = overlayActive ? hostProjectDirectory(baseFile, resolvedBase) : null;
 
@@ -181,6 +188,8 @@ export function createAdminRoutes(overrides: Partial<AdminRoutesDeps> = {}): Hon
         "0",
         "--entrypoint",
         "/usr/local/bin/docker",
+        "-e",
+        `AI_ENGKIT_VERSION=${pinnedVersion}`,
         "-v",
         `${resolvedEnv}:${resolvedEnv}:ro`,
         "-v",
@@ -202,6 +211,8 @@ export function createAdminRoutes(overrides: Partial<AdminRoutesDeps> = {}): Hon
         resolvedBase,
         "up",
         "-d",
+        "--pull",
+        "never",
         "--force-recreate",
         "ai-admin",
       );

@@ -58,7 +58,9 @@ const aiAdminHelperArgs = (envFile = "/opt/ai-engkit/.env") => {
   const envSource = bindSources[envFile] ?? "/root/.env";
   return [
   "docker", "run", "--rm", "--user", "0",
+  "--pull=never",
   "--entrypoint", "/usr/local/bin/docker",
+  "-e", "AI_ENGKIT_VERSION=",
   "-v", `${envSource}:${envSource}:ro`,
   "-v", "/root/docker-compose.yml:/root/docker-compose.yml:ro",
   "-v", "/var/run/docker.sock:/var/run/docker.sock",
@@ -66,7 +68,7 @@ const aiAdminHelperArgs = (envFile = "/opt/ai-engkit/.env") => {
   "compose", "-p", "test-proj",
   "--env-file", envSource,
   "-f", "/root/docker-compose.yml",
-  "up", "-d", "--force-recreate", "ai-admin",
+  "up", "-d", "--pull", "never", "--force-recreate", "ai-admin",
   ];
 };
 
@@ -121,7 +123,9 @@ describe("real restartContainer", () => {
     expect(runCommandCalls).toHaveLength(1);
     expect(runCommandCalls[0].args).toEqual([
       "docker", "run", "--rm", "--user", "0",
+      "--pull=never",
       "--entrypoint", "/usr/local/bin/docker",
+      "-e", "AI_ENGKIT_VERSION=",
       "-v", `${bindSources["/opt/ai-engkit/.env"] ?? "/root/.env"}:${bindSources["/opt/ai-engkit/.env"] ?? "/root/.env"}:ro`,
       "-v", "/root/admin-data/upgrade-base.yml:/root/admin-data/upgrade-base.yml:ro",
       "-v", "/var/run/docker.sock:/var/run/docker.sock",
@@ -130,7 +134,7 @@ describe("real restartContainer", () => {
       "--project-directory", "/root",
       "--env-file", bindSources["/opt/ai-engkit/.env"] ?? "/root/.env",
       "-f", "/root/admin-data/upgrade-base.yml",
-      "up", "-d", "--force-recreate", "ai-admin",
+      "up", "-d", "--pull", "never", "--force-recreate", "ai-admin",
     ]);
     bindSources = {
       "/opt/ai-engkit/.env": "/root/.env",
@@ -182,7 +186,9 @@ describe("real restartContainer (V2 line)", () => {
     expect(runCommandCalls).toHaveLength(1);
     expect(runCommandCalls[0].args).toEqual([
       "docker", "run", "--rm", "--user", "0",
+      "--pull=never",
       "--entrypoint", "/usr/local/bin/docker",
+      "-e", "AI_ENGKIT_VERSION=",
       "-v", "/root/.env.v2:/root/.env.v2:ro",
       "-v", "/root/docker-compose.yml:/root/docker-compose.yml:ro",
       "-v", "/var/run/docker.sock:/var/run/docker.sock",
@@ -190,7 +196,7 @@ describe("real restartContainer (V2 line)", () => {
       "compose", "-p", "test-proj",
       "--env-file", "/root/.env.v2",
       "-f", "/root/docker-compose.yml",
-      "up", "-d", "--force-recreate", "ai-admin",
+      "up", "-d", "--pull", "never", "--force-recreate", "ai-admin",
     ]);
     expect(runCommandCalls[0].timeout).toBe(120_000);
   });
