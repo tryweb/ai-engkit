@@ -1,8 +1,19 @@
 ## [Unreleased]
 
+
+## [2.1.0] - 2026-12-09
+
+### Added
+- Ordered failover chains for subagent models with caller-model last resort.
+
 ### Fixed
 - Session-idle probe tries all candidate ports (managed-opencode registry plus live `opencode serve` process) instead of trusting only the registry file, which goes stale across restarts and blocked DB maintenance at the quiesce step; also fixed the pgrep fallback for busybox grep
 
+### Changed
+- Upgrade OpenCode from 2.4.6 to 2.5.0.
+- Upgrade OpenCode CLI from 2.4.6 (tracked OPENCODE_VERSION) to a pinned 2.5.1.
+- Upgrade GitLab CLI from 1.136.0 to 1.138.0.
+- Upgrade lean-ctx from 3.12.15 to 3.12.16.
 
 ## [2.0.42] - 2026-12-08
 
@@ -2796,7 +2807,7 @@
 
 ## Format
 
-[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.42...HEAD
+[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.43...HEAD
 [0.3.0]: https://github.com/tryweb/ai-engkit/releases/tag/v0.3.0
 [0.3.3]: https://github.com/tryweb/ai-engkit/compare/v0.3.0...v0.3.3
 [0.5.0]: https://github.com/tryweb/ai-engkit/compare/v0.3.3...v0.5.0
@@ -3018,3 +3029,4 @@
 [2.0.40]: https://github.com/tryweb/ai-engkit/compare/v2.0.39...v2.0.40
 [2.0.41]: https://github.com/tryweb/ai-engkit/compare/v2.0.40...v2.0.41
 [2.0.42]: https://github.com/tryweb/ai-engkit/compare/v2.0.41...v2.0.42
+[2.1.0]: https://github.com/tryweb/ai-engkit/compare/v2.0.43...v2.1.0
