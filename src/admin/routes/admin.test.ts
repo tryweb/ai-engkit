@@ -19,6 +19,7 @@ type DepsState = {
   baseSource: string | null;
   effective: EffectiveCompose;
   helperImage: string;
+  pinnedVersion: string;
   throwOnProject: Error | null;
   throwOnBind: Error | null;
   runCommandResults: ExecResult[];
@@ -33,6 +34,7 @@ function createDeps(overrides: Partial<AdminRoutesDeps> = {}): { deps: AdminRout
     baseSource: "/host/compose.yml",
     effective: noOverlayEffective,
     helperImage: "ghcr.io/tryweb/ai-engkit:v1.25.0",
+    pinnedVersion: "v1.25.0",
     throwOnProject: null,
     throwOnBind: null,
     runCommandResults: [],
@@ -64,6 +66,7 @@ function createDeps(overrides: Partial<AdminRoutesDeps> = {}): { deps: AdminRout
     },
     resolveEffectiveAiAdmin: () => state.effective,
     resolveHelperImage: () => state.helperImage,
+    resolvePinnedVersion: () => state.pinnedVersion,
     ...overrides,
   };
 
@@ -108,6 +111,11 @@ describe("POST /api/admin/restart — bind-source preflight", () => {
     const args = state.runCommandCalls[0].args;
     expect(args).toContain(state.helperImage);
     expect(args).not.toContain("ghcr.io/tryweb/ai-engkit:latest");
+    // The pin travels as helper shell env so the inner compose interpolates
+    // the same tag (shell wins over --env-file).
+    const envFlagIdx = args.indexOf("-e");
+    expect(envFlagIdx).toBeGreaterThan(-1);
+    expect(args[envFlagIdx + 1]).toBe("AI_ENGKIT_VERSION=v1.25.0");
     expect(args).toContain("--detach");
     expect(args).not.toContain("--rm");
     expect(args).toContain("ai-engkit.operation=admin-restart");
@@ -122,9 +130,31 @@ describe("POST /api/admin/restart — bind-source preflight", () => {
     expect(args).toContain("-f");
     const fIdx = args.indexOf("-f");
     expect(args[fIdx + 1]).toBe("/host/compose.yml");
-    expect(args).toContain("ai-admin");
+    // The inner recreate must never pull: the tag is forced via -e above and
+    // the local image is the pinned one (or latest for Official channel).
+    const upIdx = args.indexOf("up");
+    expect(upIdx).toBeGreaterThan(-1);
+    expect(args.slice(upIdx)).toEqual(["up", "-d", "--pull", "never", "--force-recreate", "ai-admin"]);
     expect(args).not.toContain("--project-directory");
     expect(state.runCommandCalls[0].timeout).toBe(120_000);
+  });
+
+  test("Given Official channel (no pin), When POST, Then helper passes empty pin and inner up still never pulls", async () => {
+    const { deps, state } = createDeps();
+    state.helperImage = "ghcr.io/tryweb/ai-engkit:latest";
+    state.pinnedVersion = "";
+    const app = createAdminRoutes(deps);
+
+    const res = await app.request("http://localhost/api/admin/restart", { method: "POST" });
+
+    expect(res.status).toBe(200);
+    expect(state.runCommandCalls).toHaveLength(1);
+    const args = state.runCommandCalls[0].args;
+    expect(args).toContain("ghcr.io/tryweb/ai-engkit:latest");
+    const envFlagIdx = args.indexOf("-e");
+    expect(args[envFlagIdx + 1]).toBe("AI_ENGKIT_VERSION=");
+    const upIdx = args.indexOf("up");
+    expect(args.slice(upIdx)).toEqual(["up", "-d", "--pull", "never", "--force-recreate", "ai-admin"]);
   });
 
   test("Given an active overlay and staged base, When POST, Then the helper recreates from the staged base with --project-directory", async () => {
@@ -261,6 +291,7 @@ describe("POST /api/admin/restart — bind-source preflight", () => {
       },
       resolveEffectiveAiAdmin: () => noOverlayEffective,
       resolveHelperImage: () => "ghcr.io/tryweb/ai-engkit:v1.25.0",
+      resolvePinnedVersion: () => "v1.25.0",
     };
     const app = createAdminRoutes(rejectingDeps);
 
@@ -283,6 +314,7 @@ describe("POST /api/admin/restart — bind-source preflight", () => {
       baseSource: "/host/compose.yml",
       effective: noOverlayEffective,
       helperImage: "ghcr.io/tryweb/ai-engkit:v1.25.0",
+      pinnedVersion: "v1.25.0",
       throwOnProject: null,
       throwOnBind: null,
       runCommandResults: [],
@@ -308,6 +340,7 @@ describe("POST /api/admin/restart — bind-source preflight", () => {
       },
       resolveEffectiveAiAdmin: () => state.effective,
       resolveHelperImage: () => "ghcr.io/tryweb/ai-engkit:v1.25.0",
+      resolvePinnedVersion: () => "v1.25.0",
     };
     const app = createAdminRoutes(deps);
 

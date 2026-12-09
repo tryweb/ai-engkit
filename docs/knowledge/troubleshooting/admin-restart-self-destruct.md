@@ -1,5 +1,43 @@
 # Admin Container Self-Destruct on Compose Recreate
 
+## Dual tag resolution pulls :latest in pinned environments (2026-12-09)
+
+On `192.168.11.197`, a web upgrade followed by Dashboard `↻ Restart` pulled
+`ghcr.io/tryweb/ai-engkit:latest` and recreated `ai-admin` on it even though
+the deployment was pinned (e.g. `AI_ENGKIT_VERSION=v1.24.6`). This is a
+recurrence of the 2026-11-24 incident, but in the *inner* compose command —
+the earlier fix only pinned the *outer* helper image.
+
+Root cause is dual tag resolution. The helper image is resolved once via
+`resolveImageRef()` (reads the pin from `/opt/ai-engkit/.env`), but the inner
+`compose -p ... --env-file <host .env> -f <host compose> up -d --force-recreate
+ai-admin` re-interpolates `image: ...:${AI_ENGKIT_VERSION:-latest}` from the
+env file on its own. Any disagreement between the two reads (stale env content,
+project-directory default-`.env` shadowing, shell-env differences) resolves the
+service to `:latest`, and `up` without a `--pull` guard happily pulls it. The
+agent/center path (`restartContainer("ai-admin")` in `commands.ts`) never
+received the 2026-11-24 hardening at all, so its explicit `pull` plus the inner
+`up` produced two `:latest` downloads.
+
+Fix (single source of truth, both paths):
+
+1. `src/admin/lib/image-ref.ts` gains `resolvePinnedVersion()` (trimmed pin or
+   `""` for the Official channel); `resolveImageRef()` builds on it.
+2. The helper `docker run` passes `-e AI_ENGKIT_VERSION=<pin>` (empty when
+   unpinned, preserving Official/:latest semantics). Helper shell env wins over
+   `--env-file` in Compose interpolation, forcing the inner `up` onto the same
+   tag the helper image resolved from.
+3. The inner `up` gains `--pull never`, so a restart recreates from the local
+   image and never contacts the registry. The agent path already pre-pulls the
+   pin best-effort; the Dashboard path requires the image to be local
+   (upgrade flow pulls it) and reports the helper name on timeout for diagnosis.
+
+Evidence: `src/admin` suite passes `1327/1327` (2 skipped, pre-existing);
+`commands-restart` helper argv now asserts `-e AI_ENGKIT_VERSION=` plus
+`up -d --pull never --force-recreate ai-admin` on both plain and overlay cases.
+The `tsc` error in `commands-restart.test.ts` (dockerCommand timeout optionality)
+predates this change on clean HEAD.
+
 ## Pinned-image helper download timeout (2026-11-24)
 
 On `192.168.11.196`, two restart attempts started downloading the hardcoded

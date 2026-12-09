@@ -11,6 +11,19 @@ const REGISTRY_IMAGE = "ghcr.io/tryweb/ai-engkit";
  * Promote stable workflow.
  */
 export function resolveImageRef(): string {
-  const version = readEnvFile().AI_ENGKIT_VERSION?.trim();
+  const version = resolvePinnedVersion();
   return version ? `${REGISTRY_IMAGE}:${version}` : `${REGISTRY_IMAGE}:latest`;
+}
+
+/**
+ * Resolve the pinned version tag, or "" when following the stable channel.
+ *
+ * Restart helpers propagate this as `-e AI_ENGKIT_VERSION=<pin>` so the inner
+ * `docker compose up` interpolates `${AI_ENGKIT_VERSION:-latest}` to the same
+ * tag the helper image was resolved from. Without it the inner compose
+ * re-resolves the tag from `--env-file` alone, which can disagree with the
+ * helper image and recreate the service on `:latest` in a pinned environment.
+ */
+export function resolvePinnedVersion(): string {
+  return readEnvFile().AI_ENGKIT_VERSION?.trim() ?? "";
 }
