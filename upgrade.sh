@@ -1266,37 +1266,157 @@ v2_wait_healthy() {    local i admin_port chamber_port
 # Migrate V1 provider API keys into the V2 credential store.
 # V2 imports auth.json only once during its DB migration, so a V2 stack
 # booted without it stays keyless even after auth.json is copied in.
-# API-type entries are connected via `opencode api integration.connect.key`
-# inside the new ai-dev; OAuth entries cannot migrate non-interactively and
-# are reported for manual reconnection. Best-effort: warns, never fails.
+# Every API key in the V1 registry (provider-keys.json) is connected via
+# `opencode api integration.connect.key` inside the new ai-dev, so the Admin
+# UI keeps offering the same switchable set; the previously active key is
+# re-activated. OAuth entries cannot migrate non-interactively and are
+# reported for manual reconnection. Best-effort: warns, never fails.
 v2_migrate_credentials() {
-    local v2dev auth_tmp providers p key result oauth_skipped=0 migrated=0
+    local v2dev reg_tmp auth_tmp py_tmp store_tmp spec before after new_id
+    local p kid note is_active key
+    local migrated=0 activated=0
     v2dev=$(v2_dc ps -q ai-dev 2>/dev/null | head -1 || true)
     [ -n "$v2dev" ] || { info "V2 ai-dev not found; skipping credential migration"; return 0; }
-    auth_tmp="$(mktemp)"
-    if ! docker run --rm -v "${V1_VOL_PREFIX:-ai-engkit}_opencode-data:/s:ro" -v "$(dirname "$auth_tmp"):/o" alpine sh -c "cp /s/auth.json /o/$(basename "$auth_tmp")" >/dev/null 2>&1 \
-        || ! command -v python3 >/dev/null 2>&1; then
-        rm -f "$auth_tmp"
-        info "No V1 auth store found; skipping credential migration"
+    reg_tmp="$(mktemp)"; auth_tmp="$(mktemp)"; py_tmp="$(mktemp)"; store_tmp="$(mktemp)"
+    # Provider KEYS_PATH lives in admin-data (host bind), not the config
+    # volume: prefer it, fall back to any copy in the config volume.
+    docker run --rm -v "$(pwd)/admin-data:/s:ro" -v "$(dirname "$reg_tmp"):/o" alpine sh -c "cp /s/provider-keys.json /o/$(basename "$reg_tmp")" >/dev/null 2>&1 \
+        || docker run --rm -v "${V1_VOL_PREFIX:-ai-engkit}_opencode-config:/s:ro" -v "$(dirname "$reg_tmp"):/o" alpine sh -c "cp /s/provider-keys.json /o/$(basename "$reg_tmp")" >/dev/null 2>&1 \
+        || true
+    if [ ! -s "$reg_tmp" ]; then
+        rm -f "$reg_tmp" "$auth_tmp" "$store_tmp"
+        info "No V1 provider registry found; skipping credential migration"
         return 0
     fi
-    providers=$(python3 -c "import json; d=json.load(open('$auth_tmp')); print(' '.join(k for k,v in d.items() if isinstance(v,dict) and v.get('type')=='api'))" 2>/dev/null || true)
-    if [ -z "$providers" ]; then
-        python3 -c "import json; d=json.load(open('$auth_tmp')); print('OAuth-only auth store, manual reconnection needed:', ' '.join(k for k,v in d.items() if isinstance(v,dict) and v.get('type')=='oauth'))" 2>/dev/null || true
-        rm -f "$auth_tmp"
-        info "No API-key credentials to migrate"
+    docker run --rm -v "${V1_VOL_PREFIX:-ai-engkit}_opencode-data:/s:ro" -v "$(dirname "$auth_tmp"):/o" alpine sh -c "cp /s/auth.json /o/$(basename "$auth_tmp")" >/dev/null 2>&1 || true
+    # Snapshot the current credential store so already-connected keys are
+    # skipped (re-running the migration must not create duplicates).
+    docker exec --user 1000:1000 "$v2dev" opencode api credential.list > "$store_tmp" 2>/dev/null || true
+    cat > "$py_tmp" <<'PYEOF'
+import json, os, sys
+reg = {}
+auth = {}
+store = {}
+try:
+    with open('/r/' + os.environ['MIG_REG']) as f:
+        reg = json.load(f)
+except Exception:
+    pass
+try:
+    with open('/a/' + os.environ['MIG_AUTH']) as f:
+        auth = json.load(f)
+except Exception:
+    pass
+try:
+    with open('/s/' + os.environ['MIG_STORE']) as f:
+        store = json.load(f)
+except Exception:
+    pass
+active = {}
+if isinstance(auth, dict):
+    for _p, _e in auth.items():
+        if isinstance(_e, dict) and isinstance(_e.get('key'), str):
+            active[_p] = _e['key']
+present = set()
+if isinstance(store, dict):
+    for _c in store.get('data', []):
+        if not isinstance(_c, dict):
+            continue
+        _v = _c.get('value')
+        if isinstance(_v, dict) and isinstance(_v.get('key'), str):
+            present.add((_c.get('integrationID'), _v['key']))
+provs = reg.get('providers', {}) if isinstance(reg, dict) else {}
+for _p, _pd in provs.items():
+    _keys = _pd.get('keys', []) if isinstance(_pd, dict) else []
+    if not isinstance(_keys, list):
+        continue
+    for _k in _keys:
+        if not isinstance(_k, dict):
+            continue
+        _v = _k.get('value')
+        if not isinstance(_v, str) or not _v:
+            continue
+        if (_p, _v) in present:
+            continue
+        _is = '1' if active.get(_p) == _v else '0'
+        _note = str(_k.get('note') or '').replace('"', '')
+        sys.stdout.write(_p + '\x1f' + str(_k.get('id', '')) + '\x1f' + _note + '\x1f' + _is + '\x1f' + _v + '\n')
+PYEOF
+    spec=$(MIG_REG="$(basename "$reg_tmp")" MIG_AUTH="$(basename "$auth_tmp")" MIG_STORE="$(basename "$store_tmp")" docker run --rm --user 0:0 -e MIG_REG -e MIG_AUTH -e MIG_STORE -v "$(dirname "$py_tmp"):/t:ro" -v "$(dirname "$reg_tmp"):/r:ro" -v "$(dirname "$auth_tmp"):/a:ro" -v "$(dirname "$store_tmp"):/s:ro" --entrypoint python3 "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" /t/"$(basename "$py_tmp")" 2>/dev/null || true)
+    rm -f "$py_tmp"
+    if [ -z "$spec" ]; then
+        rm -f "$reg_tmp" "$auth_tmp" "$store_tmp"
+        info "No V1 registry API keys found; skipping credential migration"
         return 0
     fi
-    for p in $providers; do
-        key=$(python3 -c "import json; print(json.load(open('$auth_tmp'))['$p']['key'])" 2>/dev/null || true)
-        if [ -n "$key" ]; then
-            result=$(docker exec --user 1000:1000 "$v2dev" opencode api integration.connect.key --param "integrationID=$p" --param location.directory=/home/devuser -d "{\"key\":\"$key\"}" 2>&1 || true)
+    before=$(docker exec --user 1000:1000 "$v2dev" opencode api credential.list 2>/dev/null | python3 -c "import json,sys; print(' '.join(c['id'] for c in json.load(sys.stdin).get('data',[])))" 2>/dev/null || true)
+    # connect.key activates the newly added credential, so the V1-active
+    # key must go last per provider; everything else first.
+    local pass
+    for pass in 0 1; do
+        while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            IFS=$'\037' read -r p kid note is_active key _rest <<< "$line"
+            [ -n "$key" ] || continue
+            if [ "$pass" = "0" ] && [ "$is_active" = "1" ]; then continue; fi
+            if [ "$pass" = "1" ] && [ "$is_active" != "1" ]; then continue; fi
+            if ! docker exec --user 1000:1000 "$v2dev" opencode api integration.connect.key --param "integrationID=$p" --param location.directory=/home/devuser -d "{\"key\":\"$key\",\"label\":\"$note\"}" >/dev/null 2>&1; then
+                warn "Failed to connect a key for ${p} (continuing)"
+                unset key
+                continue
+            fi
             unset key
             migrated=$((migrated + 1))
-        fi
+            if [ "$is_active" = "1" ]; then activated=$((activated + 1)); fi
+        done <<< "$spec"
     done
-    rm -f "$auth_tmp"
-    ok "Provider API keys migrated to V2 credential store (${migrated} connected)"
+    rm -f "$reg_tmp" "$auth_tmp" "$store_tmp"
+    ok "Provider API keys migrated to V2 credential store (${migrated} connected, ${activated} active as before)"
+    # Repair pass: connecting auto-activates the newest key, so on re-runs
+    # (or any ordering skew) another key may hold active. Re-assert the V1
+    # active key per provider when it exists in the store but is not active.
+    local fix_tmp repair_ids rid
+    fix_tmp="$(mktemp)"
+    if docker exec --user 1000:1000 "$v2dev" opencode api credential.list > "$fix_tmp" 2>/dev/null; then
+        repair_ids=$(docker run --rm --user 0:0 -v "$(dirname "$fix_tmp"):/s:ro" -v "$(dirname "$auth_tmp"):/a:ro" --entrypoint python3 "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" -c "
+import json
+try:
+    store = json.load(open('/s/${fix_tmp##*/}'))
+except Exception:
+    store = {}
+try:
+    auth = json.load(open('/a/${auth_tmp##*/}'))
+except Exception:
+    auth = {}
+if not isinstance(auth, dict):
+    auth = {}
+want = {}
+for _p, _e in auth.items():
+    if isinstance(_e, dict) and isinstance(_e.get('key'), str):
+        want[_p] = _e['key']
+byprov = {}
+if isinstance(store, dict):
+    for _c in store.get('data', []):
+        if not isinstance(_c, dict):
+            continue
+        _v = _c.get('value')
+        if not isinstance(_v, dict) or not isinstance(_v.get('key'), str):
+            continue
+        byprov.setdefault(_c.get('integrationID'), []).append(_c)
+for _p, _w in want.items():
+    _cs = byprov.get(_p, [])
+    _match = [c for c in _cs if c.get('value', {}).get('key') == _w]
+    if _match and not any(c.get('active') for c in _match):
+        print(_match[0]['id'])
+" 2>/dev/null || true)
+        for rid in $repair_ids; do
+            [ -n "$rid" ] || continue
+            if docker exec --user 1000:1000 "$v2dev" opencode api credential.activate --param credentialID="$rid" >/dev/null 2>&1; then
+                ok "Re-activated the previously active credential (${rid})"
+            fi
+        done
+    fi
+    rm -f "$fix_tmp"
     info "Note: OAuth-connected providers (if any) cannot migrate non-interactively; reconnect them in Admin → Providers."
 }
 
