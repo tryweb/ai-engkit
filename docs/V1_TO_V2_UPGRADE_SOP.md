@@ -48,9 +48,10 @@ assignment. `upgrade.sh --to-v2` refuses this state.
 
 ### Step 3 — Check eligibility
 
-In Admin, `GET /api/upgrade/v2-readiness` must report `eligible: true`.
-It blocks on: unmigrated line, unreachable V2 image, occupied V2 ports,
-conflicting `v2_*-v2` volumes, or low disk.
+Eligibility is enforced by `upgrade.sh` itself when it runs: it refuses
+before changing anything on an unmigrated OMO line, unreachable V2 image,
+occupied V2 ports, conflicting `v2_*-v2` volumes, or low disk. There is no
+separate Admin check — the script gate is the single source of truth.
 
 ### Step 4 — Run the switch (host only)
 

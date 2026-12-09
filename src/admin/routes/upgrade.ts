@@ -17,10 +17,6 @@ function readVersion(): string {
   }
 }
 
-export interface V2Readiness {
-  readonly migrated: boolean;
-}
-
 export interface UpgradeRoutesDeps {
   readonly readVersion: () => string;
   readonly getState: () => ReturnType<typeof getState>;
@@ -32,7 +28,6 @@ export interface UpgradeRoutesDeps {
   readonly writeEnvFile: typeof writeEnvFile;
   readonly deleteEnvVar: typeof deleteEnvVar;
   readonly discoverVersions: () => Promise<GhcrDiscoveryResult>;
-  readonly readV2Readiness?: () => Promise<V2Readiness | null>;
 }
 
 const REAL_DEPS: UpgradeRoutesDeps = {
@@ -196,37 +191,6 @@ export function createUpgradeRoutes(options: Partial<UpgradeRoutesDeps> = {}): H
     });
 
     return c.json({ status: "started", log_url: "/api/upgrade/log", version: target });
-  });
-
-  upgrade.get("/api/upgrade/v2-readiness", async (c) => {
-    if (!deps.readV2Readiness) {
-      return c.json(
-        {
-          eligible: false,
-          migrated: false,
-          reason: "V2 readiness probe not wired; check GET /api/openchamber/agent-line (migrated=true) before running upgrade.sh --to-v2.",
-        },
-      );
-    }
-    const state = await deps.readV2Readiness();
-    if (state === null) {
-      return c.json(
-        {
-          eligible: false,
-          migrated: false,
-          reason: "Could not inspect native agents configuration; check GET /api/openchamber/agent-line before running upgrade.sh --to-v2.",
-        },
-        500,
-      );
-    }
-    if (!state.migrated) {
-      return c.json({
-        eligible: false,
-        migrated: false,
-        reason: "V1 is still on the OMO line. Complete POST /api/openchamber/migrate-to-native with {confirm:true}, then re-check.",
-      });
-    }
-    return c.json({ eligible: true, migrated: true, reason: null });
   });
 
   upgrade.get("/api/upgrade/log", (c) => {
