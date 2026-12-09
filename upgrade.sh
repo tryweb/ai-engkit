@@ -1345,11 +1345,8 @@ PYEOF
     spec=$(MIG_REG="$(basename "$reg_tmp")" MIG_AUTH="$(basename "$auth_tmp")" MIG_STORE="$(basename "$store_tmp")" docker run --rm --user 0:0 -e MIG_REG -e MIG_AUTH -e MIG_STORE -v "$(dirname "$py_tmp"):/t:ro" -v "$(dirname "$reg_tmp"):/r:ro" -v "$(dirname "$auth_tmp"):/a:ro" -v "$(dirname "$store_tmp"):/s:ro" --entrypoint python3 "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" /t/"$(basename "$py_tmp")" 2>/dev/null || true)
     rm -f "$py_tmp"
     if [ -z "$spec" ]; then
-        rm -f "$reg_tmp" "$auth_tmp" "$store_tmp"
-        info "No V1 registry API keys found; skipping credential migration"
-        return 0
-    fi
-    before=$(docker exec --user 1000:1000 "$v2dev" opencode api credential.list 2>/dev/null | python3 -c "import json,sys; print(' '.join(c['id'] for c in json.load(sys.stdin).get('data',[])))" 2>/dev/null || true)
+        info "No new V1 registry API keys to connect (store already holds them)"
+    else
     # connect.key activates the newly added credential, so the V1-active
     # key must go last per provider; everything else first.
     local pass
@@ -1370,8 +1367,8 @@ PYEOF
             if [ "$is_active" = "1" ]; then activated=$((activated + 1)); fi
         done <<< "$spec"
     done
-    rm -f "$reg_tmp" "$auth_tmp" "$store_tmp"
     ok "Provider API keys migrated to V2 credential store (${migrated} connected, ${activated} active as before)"
+    fi
     # Repair pass: connecting auto-activates the newest key, so on re-runs
     # (or any ordering skew) another key may hold active. Re-assert the V1
     # active key per provider when it exists in the store but is not active.
@@ -1417,6 +1414,7 @@ for _p, _w in want.items():
         done
     fi
     rm -f "$fix_tmp"
+    rm -f "$reg_tmp" "$auth_tmp" "$store_tmp"
     info "Note: OAuth-connected providers (if any) cannot migrate non-interactively; reconnect them in Admin → Providers."
 }
 
