@@ -1406,6 +1406,9 @@ main() {
     show_info
 }
 
-if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+# Pipe-safe entrypoint: under `curl ... | bash` BASH_SOURCE is unset, and
+# `set -u` would abort on the bare reference. Default to running main when
+# the source cannot be determined (piped execution always means run).
+if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
     main "$@"
 fi
