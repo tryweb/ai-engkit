@@ -11,6 +11,7 @@ interface AgentModelsState {
   catalogAvailable: boolean;
   unhealthyModels?: readonly string[];
   unhealthyReasons?: Readonly<Record<string, string>>;
+  ledgerByAgent?: Readonly<Record<string, { events: number; fallbacks: number; callerFallbacks: number; skips: number; models: readonly string[] }>>;
 }
 
 const VARIANTS = ["low", "medium", "high", "xhigh", "max"];
@@ -33,6 +34,7 @@ const AgentModelsContent: FC<{ state: AgentModelsState }> = ({ state }) => {
       catalogAvailable: state.catalogAvailable,
       unhealthyModels: state.unhealthyModels ?? [],
       unhealthyReasons: state.unhealthyReasons ?? {},
+      ledgerByAgent: state.ledgerByAgent ?? {},
     }).replace(/</g, "\\u003c"),
   );
   return (
@@ -48,8 +50,8 @@ const AgentModelsContent: FC<{ state: AgentModelsState }> = ({ state }) => {
         build) are not configurable here.
       </p>
       <p class="text-sm text-muted" style="margin-top:8px;">
-        Configured model is the single override for that subagent. Saving replaces any legacy fallback chain. Last successful model comes from the latest completed request;
-        its timestamp is UTC. Status separates pinning from request effectiveness. Expand Diagnostics for the OpenCode agent default
+        Configured model is the ordered chain for that subagent: the first entry is the primary, the rest are failover in walk order. Caller-model fallback (the calling agent's live model, one attempt) is automatic and not listed here. Last successful model comes from the latest completed request;
+        its timestamp is UTC. Expand Diagnostics for the OpenCode agent default
         (before V2 routing), source, and provider/config details. “Not yet verified” means no successful request is recorded;
         readiness checks provider connectivity only.
       </p>
@@ -259,6 +261,11 @@ const AgentModelsContent: FC<{ state: AgentModelsState }> = ({ state }) => {
             const configuredRoute = a.configured[0]
               ? `${a.configured[0].model}${a.configured[0].variant ? ` (${a.configured[0].variant})` : ""}`
               : "";
+            const failoverCount = a.configured.length > 1 ? a.configured.length - 1 : 0;
+            const ledger = (state.ledgerByAgent ?? {})[a.name];
+            const ledgerText = ledger && (ledger.fallbacks > 0 || ledger.callerFallbacks > 0 || ledger.skips > 0)
+              ? `fallbacks: ${ledger.fallbacks}, caller: ${ledger.callerFallbacks}, skips: ${ledger.skips}`
+              : null;
             const lastSuccessfulAt = a.lastSuccessfulRequestAt === null ? null : new Date(a.lastSuccessfulRequestAt).toISOString();
             return (
             <tr key={a.name} data-agent={a.name} id={"row-" + a.name}>
@@ -274,7 +281,7 @@ const AgentModelsContent: FC<{ state: AgentModelsState }> = ({ state }) => {
                     <dt>Provider</dt>
                     <dd>{a.providerConnected ? "Connected" : "Not connected"}</dd>
                     <dt>Manual pin</dt>
-                    <dd>{a.pinned ? "Pinned" : "Not pinned"}</dd>
+                    <dd>Retired — a non-empty chain is the manual record</dd>
                     <dt>Configuration</dt>
                     <dd>{a.invalid ? "Invalid" : "Valid"}</dd>
                   </dl>
@@ -282,6 +289,8 @@ const AgentModelsContent: FC<{ state: AgentModelsState }> = ({ state }) => {
               </td>
               <td data-label="Configured model">
                 {configuredRoute ? <code>{configuredRoute}</code> : <span class="text-muted">Automatic</span>}
+                {failoverCount > 0 && <div class="text-sm text-muted">+{failoverCount} failover{failoverCount > 1 ? "s" : ""}: {a.configured.slice(1).map((e) => e.model).join(", ")}</div>}
+                {ledgerText && <div class="text-sm text-muted">{ledgerText}</div>}
                 <span class="dirty-dot" style="display:none;" title="Pending change"></span>
                 <div class="pending-value text-sm" style="display:none; color:var(--warning);"></div>
                 <div class="batch-result text-sm" style="display:none;"></div>
@@ -300,7 +309,6 @@ const AgentModelsContent: FC<{ state: AgentModelsState }> = ({ state }) => {
               </td>
               <td data-label="Status">
                 <div style="display:flex;flex-wrap:wrap;gap:4px;">
-                  {a.pinned && <span class="status-pill status-pill--neutral">Pinned</span>}
                   <span class={`status-pill status-pill--${status.tone}`}>{status.label}</span>
                   <span class="status-pill status-pill--warning pending-verification" style="display:none;">Pending recheck</span>
                   <span class="status-pill status-pill--neutral recently-changed" style="display:none;">Recently changed</span>
@@ -332,11 +340,14 @@ const AgentModelsContent: FC<{ state: AgentModelsState }> = ({ state }) => {
 
       <div id="edit-modal" class="modal-overlay" style="display:none;">
         <div class="modal" style="max-width:580px;">
-          <h3 id="modal-title" style="margin-bottom:4px;">Edit primary model</h3>
+          <h3 id="modal-title" style="margin-bottom:4px;">Edit model chain</h3>
           <p class="text-sm text-muted" style="margin-bottom:12px;">
-            Sets one model override for this subagent. Saving replaces any existing fallback chain. Changes are collected locally — press Apply to restart once.
+            First entry is the primary; the rest are failover in order (max 5, no duplicates). Changes are collected locally — press Apply to restart once.
           </p>
           <div id="model-rows"></div>
+          <div style="margin-top:8px;">
+            <button id="btn-add-row" type="button" class="btn-outline" onclick="addChainRow('', '')" style="padding:4px 10px;font-size:0.75rem;">+ Add failover entry</button>
+          </div>
           <div class="flex gap-2" style="justify-content:flex-end;margin-top:14px;">
             <button id="btn-cancel" type="button" class="btn-outline" onclick="closeModal()">Cancel</button>
             <button id="btn-clear" type="button" class="btn-outline" style="display:none;" onclick="clearAgent()">Use automatic model</button>
@@ -525,9 +536,13 @@ const AgentModelsContent: FC<{ state: AgentModelsState }> = ({ state }) => {
               Object.keys(suggestions).forEach(function (agent) {
                 var sug = suggestions[agent];
                 if (!sug || typeof sug.model !== 'string' || sug.model.indexOf('/') === -1) return;
-                var entries = [{ model: sug.model }];
                 var current = agentModelsState.agents.filter(function (item) { return item.name === agent; })[0];
                 var configured = current ? current.configured : [];
+                // Suggestion fills chain[0] only: keep manually configured
+                // failover tail (entries[1..]) so accepting a suggestion never
+                // drops the user's standby entries.
+                var tail = configured.slice(1).filter(function (e) { return e && e.model !== sug.model; });
+                var entries = [{ model: sug.model }].concat(tail).slice(0, 5);
                 if (!pending.has(agent) && !sameEntries(configured, entries)) {
                   pending.set(agent, entries);
                   added += 1;
@@ -643,9 +658,54 @@ const AgentModelsContent: FC<{ state: AgentModelsState }> = ({ state }) => {
             return '<option value="' + v + '"' + (v === (variant || '') ? ' selected' : '') + '>' + (v || 'default') + '</option>';
           }).join('');
           return '<div class="model-row" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px;align-items:center;min-width:0;">' +
+            '<span class="text-sm text-muted chain-pos" style="width:64px;flex:none;"></span>' +
             '<select class="model-select" style="flex:1;min-width:0;max-width:100%;">' + modelOpts + '</select>' +
             '<select class="variant-select" style="width:110px;max-width:100%;">' + variantOpts + '</select>' +
+            '<button type="button" class="btn-outline chain-up" style="padding:2px 8px;font-size:0.75rem;" title="Move up">↑</button>' +
+            '<button type="button" class="btn-outline chain-down" style="padding:2px 8px;font-size:0.75rem;" title="Move down">↓</button>' +
+            '<button type="button" class="btn-outline chain-remove" style="padding:2px 8px;font-size:0.75rem;" title="Remove entry">✕</button>' +
           '</div>';
+        }
+
+        function refreshChainControls() {
+          var rows = Array.prototype.slice.call(document.querySelectorAll('#model-rows .model-row'));
+          rows.forEach(function (row, i) {
+            var pos = row.querySelector('.chain-pos');
+            if (pos) pos.textContent = i === 0 ? 'primary' : 'backup ' + i;
+            var up = row.querySelector('.chain-up');
+            var down = row.querySelector('.chain-down');
+            if (up) up.disabled = i === 0;
+            if (down) down.disabled = i === rows.length - 1;
+          });
+          var addBtn = document.getElementById('btn-add-row');
+          if (addBtn) addBtn.style.display = rows.length >= 5 ? 'none' : '';
+        }
+
+        function addChainRow(model, variant) {
+          var rows = document.querySelectorAll('#model-rows .model-row');
+          if (rows.length >= 5) return;
+          document.getElementById('model-rows').insertAdjacentHTML('beforeend', rowTemplate(model || '', variant || ''));
+          wireChainRowButtons();
+          refreshChainControls();
+        }
+
+        function wireChainRowButtons() {
+          Array.prototype.forEach.call(document.querySelectorAll('#model-rows .model-row'), function (row) {
+            if (row.dataset.wired) return;
+            row.dataset.wired = '1';
+            row.querySelector('.chain-remove').addEventListener('click', function () {
+              row.remove();
+              refreshChainControls();
+            });
+            row.querySelector('.chain-up').addEventListener('click', function () {
+              var prev = row.previousElementSibling;
+              if (prev) { row.parentNode.insertBefore(row, prev); refreshChainControls(); }
+            });
+            row.querySelector('.chain-down').addEventListener('click', function () {
+              var next = row.nextElementSibling;
+              if (next) { row.parentNode.insertBefore(next, row); refreshChainControls(); }
+            });
+          });
         }
 
         function editAgent(button) {
@@ -658,30 +718,36 @@ const AgentModelsContent: FC<{ state: AgentModelsState }> = ({ state }) => {
           var pendingEntries = pending.get(name);
           var rows = document.getElementById('model-rows');
           rows.innerHTML = '';
-          var primary;
-          if (pendingEntries !== undefined) {
-            primary = pendingEntries[0] || {};
-          } else {
-            primary = agent && agent.configured.length ? agent.configured[0] : {};
-          }
-          rows.insertAdjacentHTML('beforeend', rowTemplate(primary.model || '', primary.variant || ''));
+          var list = pendingEntries !== undefined ? pendingEntries : (agent && agent.configured.length ? agent.configured : [{}]);
+          list.forEach(function (entry) {
+            rows.insertAdjacentHTML('beforeend', rowTemplate(entry.model || '', entry.variant || ''));
+          });
+          wireChainRowButtons();
+          refreshChainControls();
           document.getElementById('btn-clear').style.display = (pendingEntries !== undefined ? pendingEntries.length === 0 : agent && agent.configured.length) ? 'inline-block' : 'none';
           // Show pending vs configured hint
-          var hint = pendingEntries !== undefined ? ' (pending: ' + (pendingEntries.length ? pendingEntries[0].model : 'automatic') + ')' : '';
-          document.getElementById('modal-title').textContent = 'Edit primary model' + hint;
+          var hint = pendingEntries !== undefined ? ' (pending: ' + (pendingEntries.length ? pendingEntries.map(function (e) { return e.model; }).join(' → ') : 'automatic') + ')' : '';
+          document.getElementById('modal-title').textContent = 'Edit model chain' + hint;
           document.getElementById('save-result').textContent = '';
           document.getElementById('edit-modal').style.display = 'flex';
         }
 
         function collectEntries() {
-          var row = document.querySelector('#model-rows .model-row');
-          if (!row) return [];
-          var model = row.querySelector('.model-select').value;
-          var variant = row.querySelector('.variant-select').value;
-          if (!model) return [];
-          var entry = { model: model };
-          if (variant) entry.variant = variant;
-          return [entry];
+          var rows = Array.prototype.slice.call(document.querySelectorAll('#model-rows .model-row'));
+          var entries = [];
+          var seen = {};
+          for (var i = 0; i < rows.length; i++) {
+            var model = rows[i].querySelector('.model-select').value;
+            var variant = rows[i].querySelector('.variant-select').value;
+            if (!model) return { error: 'Row ' + (i + 1) + ': select a model or remove the row.' };
+            if (seen[model]) return { error: 'Duplicate chain entry: ' + model };
+            seen[model] = true;
+            var entry = { model: model };
+            if (variant) entry.variant = variant;
+            entries.push(entry);
+          }
+          if (entries.length > 5) return { error: 'At most 5 chain entries are supported.' };
+          return { entries: entries };
         }
 
         function closeModal() {
@@ -716,7 +782,7 @@ const AgentModelsContent: FC<{ state: AgentModelsState }> = ({ state }) => {
               if (dot) dot.style.display = 'inline-block';
               if (pendingEl) {
                 pendingEl.style.display = 'block';
-                pendingEl.textContent = 'Pending change → ' + (pendingEntries.length ? pendingEntries[0].model + (pendingEntries[0].variant ? ' (' + pendingEntries[0].variant + ')' : '') : 'automatic');
+                pendingEl.textContent = 'Pending change → ' + (pendingEntries.length ? pendingEntries.map(function (e) { return e.model + (e.variant ? ' (' + e.variant + ')' : ''); }).join(' → ') : 'automatic');
               }
               if (configuredEl) configuredEl.style.opacity = '0.5';
               if (pendingVerificationEl) pendingVerificationEl.style.display = 'inline-flex';
@@ -732,7 +798,13 @@ const AgentModelsContent: FC<{ state: AgentModelsState }> = ({ state }) => {
         }
 
         function saveAgent() {
-          var entries = collectEntries();
+          var collected = collectEntries();
+          if (collected.error) {
+            document.getElementById('save-result').textContent = collected.error;
+            document.getElementById('save-result').style.color = 'var(--danger)';
+            return;
+          }
+          var entries = collected.entries;
           pending.set(editAgentName, entries);
           window.AgentModelsAttention.markChanged(editAgentName);
           updateRowDirtyState();
@@ -775,6 +847,15 @@ const AgentModelsContent: FC<{ state: AgentModelsState }> = ({ state }) => {
         }
 
         function renderBatchResults(results) {
+          function standbyNote(agent) {
+            var src = pending.get(agent);
+            if (!src) {
+              var current = agentModelsState.agents.filter(function (a) { return a.name === agent; })[0];
+              src = current ? current.configured : [];
+            }
+            if (!src || src.length < 2) return '';
+            return ' Standby (unverified, not attempted): ' + src.slice(1).map(function (e, i) { return '[' + (i + 1) + '] ' + e.model; }).join(', ') + '.';
+          }
           Object.keys(results).forEach(function (agent) {
             var r = results[agent];
             window.AgentModelsAttention.setApplyFailure(agent, !r.ok);
@@ -786,23 +867,24 @@ const AgentModelsContent: FC<{ state: AgentModelsState }> = ({ state }) => {
             if (r.ok) {
               tr.classList.remove('batch-failed');
               tr.classList.add('batch-ok');
+              var standbyOk = standbyNote(agent);
               if (r.status === 'applied_with_quota_warning') {
                 batchResultEl.style.color = 'var(--warning)';
                 var warning = r.warning || r.error || 'provider quota exhausted';
-                batchResultEl.textContent = 'applied with quota warning → ' + (r.resolved ? r.resolved.modelID + ' @ ' + r.resolved.providerID : 'n/a') + ' (' + warning + ')';
+                batchResultEl.textContent = 'applied with quota warning → ' + (r.resolved ? r.resolved.modelID + ' @ ' + r.resolved.providerID : 'n/a') + ' (' + warning + ')' + standbyOk;
               } else if (r.status === 'configured') {
                 batchResultEl.style.color = 'var(--warning)';
-                batchResultEl.textContent = 'configured; SubAgent request not tested';
+                batchResultEl.textContent = 'configured; SubAgent request not tested' + standbyOk;
               } else {
                 batchResultEl.style.color = 'var(--success)';
-                batchResultEl.textContent = r.status === 'cleared' ? 'cleared → ' + (r.resolved ? r.resolved.modelID + ' @ ' + r.resolved.providerID : 'n/a') : 'verified → ' + (r.requestVerified ? r.requestVerified.modelID + ' @ ' + r.requestVerified.providerID : r.resolved ? r.resolved.modelID + ' @ ' + r.resolved.providerID : 'n/a');
+                batchResultEl.textContent = (r.status === 'cleared' ? 'cleared → ' + (r.resolved ? r.resolved.modelID + ' @ ' + r.resolved.providerID : 'n/a') : 'verified → ' + (r.requestVerified ? r.requestVerified.modelID + ' @ ' + r.requestVerified.providerID : r.resolved ? r.resolved.modelID + ' @ ' + r.resolved.providerID : 'n/a')) + standbyOk;
               }
             } else {
               tr.classList.remove('batch-ok');
               tr.classList.add('batch-failed');
               var message = batchResultMessage(r);
               batchResultEl.style.color = message.color;
-              batchResultEl.textContent = message.text;
+              batchResultEl.textContent = message.text + standbyNote(agent);
             }
           });
           markUnhealthyRows();

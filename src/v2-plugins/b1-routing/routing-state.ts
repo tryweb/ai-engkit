@@ -6,6 +6,10 @@ export type SessionRoutingState = {
   attemptCount: number;
   holdUntil: number;
   lastError?: unknown;
+  /** STOP-marked provider/model refs to skip for the rest of this session. */
+  stopModels?: string[];
+  /** Caller-model last-resort retry already attempted once. */
+  callerTried?: boolean;
 };
 
 export function createRoutingStateStore(ttlMs = 10 * 60 * 1000) {

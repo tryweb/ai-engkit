@@ -6,7 +6,8 @@ import { loadRoutingConfigFromPaths, parseModelString, getMaxFallbackAttempts } 
 import type { RoutingConfig, ChainEntry } from "./routing-config";
 import { createRoutingStateStore } from "./routing-state";
 import { extractSessionModel, isHeadModel, resolveHeadEnforcement } from "./head-enforcement";
-import { isTokenLimitError, isUnrecoverableRequestError, isRetryableModelError, toErrorInfo, getStatusCode } from "./error-classifier";
+import { isTokenLimitError, isUnrecoverableRequestError, isRetryableModelError, isQuotaStopError, toErrorInfo, getStatusCode } from "./error-classifier";
+import { appendLedger, claimFallbackAction, releaseFallbackClaims } from "../../admin/lib/spend-ledger";
 
 const PLUGIN_ID = "b1-routing";
 const HOLD_MS = 5000;
@@ -47,6 +48,18 @@ function extractError(data: Record<string, unknown>): unknown {
 }
 
 function normalizeAgentKey(a: string): string { return a.toLowerCase().trim(); }
+
+// Shared across setup() invocations within one process. The host may call
+// setup again on config reload without disposing the previous loop, so
+// per-setup stores would blind each loop's hold guard to the others'
+// in-flight fallbacks (duplicate switchModel + ledger lines for one failure).
+// Module state is per-process: all loops in this bundle instance coordinate.
+const sharedStore = createRoutingStateStore();
+sharedStore.startPrune();
+const sharedLastPrompt = {} as Record<string, string>;
+const sharedLastPromptAgent = {} as Record<string, string>;
+const sharedPrevPromptAgent = {} as Record<string, string>;
+let sharedCachedDefaultAgent: string | null = null;
 
 // @ts-ignore - Plugin.define resolved via external @opencode/plugin bundle
 export const plugin = Plugin.define({
@@ -102,11 +115,27 @@ export const plugin = Plugin.define({
     // @ts-ignore
     if (typeof (pollNew as unknown as { unref?: () => void }).unref === "function") (pollNew as unknown as { unref: () => void }).unref();
 
-    const store = createRoutingStateStore();
-    store.startPrune();
+    const store = sharedStore;
 
-    const lastPrompt = {} as Record<string, string>;
-    const lastPromptAgent = {} as Record<string, string>;
+    const lastPrompt = sharedLastPrompt;
+    const lastPromptAgent = sharedLastPromptAgent;
+    const prevPromptAgent = sharedPrevPromptAgent;
+
+    function readDefaultAgent(): string {
+      if (sharedCachedDefaultAgent) return sharedCachedDefaultAgent;
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const fs = require("node:fs") as typeof import("node:fs");
+        const raw = fs.readFileSync("/home/devuser/.config/opencode/opencode.json", "utf-8");
+        const parsed = JSON.parse(raw) as { default_agent?: unknown };
+        if (typeof parsed.default_agent === "string" && parsed.default_agent.length > 0) {
+          sharedCachedDefaultAgent = parsed.default_agent;
+          return sharedCachedDefaultAgent;
+        }
+      } catch {}
+      sharedCachedDefaultAgent = "sisyphus";
+      return sharedCachedDefaultAgent;
+    }
 
     // capture prompt text for replay
     try {
@@ -136,7 +165,11 @@ export const plugin = Plugin.define({
           lastPrompt[sid] = text;
           // also try to capture agent if present in promptObj or rec
           const ag = (promptObj as Record<string, unknown> | undefined)?.["agent"] ?? rec["agent"];
-          if (typeof ag === "string" && ag.length > 0) lastPromptAgent[sid] = ag;
+          if (typeof ag === "string" && ag.length > 0) {
+            const prev = lastPromptAgent[sid];
+            if (prev && prev !== ag) prevPromptAgent[sid] = prev;
+            lastPromptAgent[sid] = ag;
+          }
           log(`captured prompt for ${sid.slice(0,8)} len=${text.length} agent=${String(ag ?? "-")}`);
         }
 
@@ -210,6 +243,80 @@ export const plugin = Plugin.define({
 
     const ac = new AbortController();
 
+    async function switchAndReplay(
+      sessionID: string,
+      providerID: string,
+      modelID: string,
+      variant: string | undefined,
+      tag: string,
+    ): Promise<boolean> {
+      try {
+        const modelPayload: Record<string, string> = { id: modelID, providerID };
+        if (variant) modelPayload["variant"] = variant;
+        await (ctx.session as unknown as { switchModel: (arg: unknown) => Promise<void> }).switchModel({ sessionID, model: modelPayload });
+        log(`switchModel ok sid=${sessionID.slice(0,8)} -> ${providerID}/${modelID} (${tag})`);
+      } catch (e) {
+        log(`${tag} switchModel failed sid=${sessionID.slice(0,8)} err=${String(e)}`);
+        return false;
+      }
+      const replayText = lastPrompt[sessionID] || "Reply with exactly this word: ok";
+      try {
+        const promptApi = ctx.session as unknown as { prompt: (arg: unknown) => Promise<void> };
+        try {
+          await promptApi.prompt({ sessionID, text: replayText, delivery: "queue" });
+        } catch (firstErr) {
+          log(`prompt shape1 failed, trying shape2: ${String(firstErr)}`);
+          await promptApi.prompt({ sessionID, prompt: { text: replayText }, delivery: "queue" } as unknown as Record<string, unknown>);
+        }
+        log(`re-dispatched prompt sid=${sessionID.slice(0,8)} len=${replayText.length} (${tag})`);
+      } catch (e) {
+        log(`prompt replay failed sid=${sessionID.slice(0,8)} err=${String(e)}`);
+      }
+      return true;
+    }
+
+    async function handleCallerFallback(sessionID: string, agent: string, normAgent: string): Promise<void> {
+      const st = store.get(sessionID);
+      if (st?.callerTried) {
+        log(`fallback-skip sid=${sessionID.slice(0,8)} reason=caller-already-tried`);
+        appendLedger({ agent: normAgent, event: "chain-exhausted", reason: "caller-already-tried" });
+        return;
+      }
+      const caller = prevPromptAgent[sessionID] || readDefaultAgent();
+      const callerChain = routingConfig?.chains[normalizeAgentKey(caller)]?.chain
+        ?? routingConfig?.chains[readDefaultAgent()]?.chain;
+      const head = callerChain?.[0];
+      const parsed = head ? parseModelString(head.model) : undefined;
+      if (!parsed) {
+        log(`fallback-skip sid=${sessionID.slice(0,8)} reason=no-caller-model caller=${caller}`);
+        appendLedger({ agent: normAgent, event: "chain-exhausted", reason: "no-caller-model" });
+        return;
+      }
+      const ref = `${parsed.providerID}/${parsed.modelID}`;
+      if (!claimFallbackAction(sessionID, `caller-${ref}`)) {
+        log(`fallback-skip sid=${sessionID.slice(0,8)} reason=duplicate-action model=${ref}`);
+        appendLedger({ agent: normAgent, event: "fallback-skip", model: ref, reason: "duplicate-action" });
+        return;
+      }
+      log(`caller-fallback sid=${sessionID.slice(0,8)} agent=${normAgent} caller=${caller} model=${ref} variant=${head?.variant ?? "-"}`);
+      const cur = store.get(sessionID);
+      store.set(sessionID, {
+        chain: cur?.chain ?? st?.chain ?? [],
+        cursor: cur?.cursor ?? st?.cursor ?? 0,
+        attemptCount: (cur?.attemptCount ?? st?.attemptCount ?? 0) + 1,
+        holdUntil: Date.now() + HOLD_MS,
+        lastError: cur?.lastError ?? st?.lastError,
+        stopModels: cur?.stopModels ?? st?.stopModels,
+        callerTried: true,
+      });
+      const switched = await switchAndReplay(sessionID, parsed.providerID, parsed.modelID, head?.variant, "caller-fallback");
+      if (switched) {
+        appendLedger({ agent: normAgent, event: "caller-fallback", model: ref, reason: `caller=${caller}` });
+      } else {
+        appendLedger({ agent: normAgent, event: "chain-exhausted", model: ref, reason: "caller-switch-failed" });
+      }
+    }
+
     async function handleFailure(rawData: Record<string, unknown>): Promise<void> {
       const sessionID = extractSessionID(rawData);
       if (!sessionID) {
@@ -223,26 +330,59 @@ export const plugin = Plugin.define({
       log(`failure sid=${sessionID.slice(0,8)} name=${String(errInfo.name ?? "-")} status=${String(statusCode ?? "-")} msg=${(errInfo.message ?? "").slice(0,180)}`);
 
       // classifications
+      const modelOf = (info: unknown): string | undefined => {
+        try {
+          const rec = info as Record<string, unknown>;
+          const m = (rec?.["model"] ?? (rec?.["data"] as Record<string, unknown> | undefined)?.["model"]) as Record<string, unknown> | undefined;
+          if (m && typeof m["providerID"] === "string" && typeof m["id"] === "string") return `${m["providerID"]}/${m["id"]}`;
+        } catch {}
+        return undefined;
+      };
+      if (isQuotaStopError(errInfo)) {
+        const st0 = store.get(sessionID) ?? { chain: [], cursor: 0, attemptCount: 0, holdUntil: 0 };
+        const failedModel = modelOf(rawData);
+        if (failedModel && !(st0.stopModels ?? []).includes(failedModel)) {
+          store.set(sessionID, { ...st0, stopModels: [...(st0.stopModels ?? []), failedModel] });
+        }
+        log(`fallback-skip sid=${sessionID.slice(0,8)} reason=quota-stop model=${failedModel ?? "-"}`);
+        appendLedger({ agent: lastPromptAgent[sessionID] ?? "unknown", event: "fallback-skip", model: failedModel, reason: "quota-stop" });
+        return;
+      }
       if (isTokenLimitError(errInfo)) {
-        log(`skip token-limit sid=${sessionID.slice(0,8)}`);
+        log(`fallback-skip sid=${sessionID.slice(0,8)} reason=token-limit`);
+        appendLedger({ agent: lastPromptAgent[sessionID] ?? "unknown", event: "fallback-skip", reason: "token-limit" });
         return;
       }
       if (isUnrecoverableRequestError(errorRaw)) {
-        log(`skip unrecoverable sid=${sessionID.slice(0,8)}`);
+        log(`fallback-skip sid=${sessionID.slice(0,8)} reason=unrecoverable-request`);
+        appendLedger({ agent: lastPromptAgent[sessionID] ?? "unknown", event: "fallback-skip", reason: "unrecoverable-request" });
         return;
       }
       if (!isRetryableModelError({ ...errInfo, statusCode })) {
-        log(`skip non-retryable sid=${sessionID.slice(0,8)}`);
+        log(`fallback-skip sid=${sessionID.slice(0,8)} reason=non-retryable`);
+        appendLedger({ agent: lastPromptAgent[sessionID] ?? "unknown", event: "fallback-skip", reason: "non-retryable" });
         return;
       }
 
-      // hold guard 5s
+      // hold guard 5s, claimed synchronously: the agent-resolution await
+      // below would otherwise let duplicate deliveries of the same failure
+      // all pass the check before any of them records state.
       const st = store.get(sessionID);
       const now = Date.now();
       if (st && now < st.holdUntil) {
-        log(`skip hold guard sid=${sessionID.slice(0,8)} until=${st.holdUntil - now}ms left`);
+        log(`fallback-skip sid=${sessionID.slice(0,8)} reason=hold-guard until=${st.holdUntil - now}ms left`);
+        appendLedger({ agent: lastPromptAgent[sessionID] ?? "unknown", event: "fallback-skip", reason: "hold-guard" });
         return;
       }
+      store.set(sessionID, {
+        chain: st?.chain ?? [],
+        cursor: st?.cursor ?? 0,
+        attemptCount: st?.attemptCount ?? 0,
+        holdUntil: now + HOLD_MS,
+        lastError: st?.lastError,
+        stopModels: st?.stopModels,
+        callerTried: st?.callerTried,
+      });
 
       // resolve agent
       let agent = lastPromptAgent[sessionID] || "";
@@ -283,52 +423,46 @@ export const plugin = Plugin.define({
       const attemptCount = st?.attemptCount ?? 0;
       const maxAttempts = routingConfig ? getMaxFallbackAttempts(routingConfig, chainKey) : 3;
       if (attemptCount >= maxAttempts) {
-        log(`max attempts reached sid=${sessionID.slice(0,8)} attempt=${attemptCount} max=${maxAttempts}`);
+        log(`fallback-skip sid=${sessionID.slice(0,8)} reason=max-attempts attempt=${attemptCount} max=${maxAttempts}`);
+        appendLedger({ agent: chainKey, event: "fallback-skip", reason: "max-attempts" });
         return;
       }
-      const nextIdx = attemptCount + 1;
-      if (nextIdx >= chain.length) {
-        log(`exhausted chain sid=${sessionID.slice(0,8)} nextIdx=${nextIdx} len=${chain.length}`);
+      // Walk the configured chain in order, skipping STOP-marked models.
+      let nextIdx = attemptCount + 1;
+      let next = chain[nextIdx];
+      while (next) {
+        const parsedProbe = parseModelString(next.model);
+        const ref = parsedProbe ? `${parsedProbe.providerID}/${parsedProbe.modelID}` : next.model;
+        if (!(st?.stopModels ?? []).includes(ref)) break;
+        log(`fallback-skip sid=${sessionID.slice(0,8)} reason=stop-marked model=${ref}`);
+        nextIdx += 1;
+        next = chain[nextIdx];
+      }
+      if (nextIdx >= chain.length || !next) {
+        await handleCallerFallback(sessionID, agent, normAgent);
         return;
       }
-      const next = chain[nextIdx];
       const parsed = parseModelString(next.model);
       if (!parsed) {
         log(`invalid model string ${next.model}`);
         return;
       }
-
-
-
-      store.set(sessionID, { chain, cursor: nextIdx, attemptCount: nextIdx, holdUntil: now + HOLD_MS, lastError: errorRaw });
-      log(`fallback sid=${sessionID.slice(0,8)} agent=${chainKey} ${attemptCount}->${nextIdx} model=${parsed.providerID}/${parsed.modelID} variant=${next.variant ?? "-"}`);
-
-      // switchModel: verify signature {sessionID, model:{id,providerID,variant?}}
-      try {
-        const modelPayload: Record<string, string> = { id: parsed.modelID, providerID: parsed.providerID };
-        if (next.variant) modelPayload["variant"] = next.variant;
-        await (ctx.session as unknown as { switchModel: (arg: unknown) => Promise<void> }).switchModel({ sessionID, model: modelPayload });
-        log(`switchModel ok sid=${sessionID.slice(0,8)} -> ${parsed.providerID}/${parsed.modelID}`);
-      } catch (e) {
-        log(`switchModel failed sid=${sessionID.slice(0,8)} err=${String(e)}`);
+      const nextRef = `${parsed.providerID}/${parsed.modelID}`;
+      if (!claimFallbackAction(sessionID, `fb-${nextIdx}-${nextRef}`)) {
+        log(`fallback-skip sid=${sessionID.slice(0,8)} reason=duplicate-action model=${nextRef}`);
+        appendLedger({ agent: chainKey, event: "fallback-skip", model: nextRef, reason: "duplicate-action" });
         return;
       }
 
-      // replay prompt via delivery queue
-      const replayText = lastPrompt[sessionID] || "Reply with exactly this word: ok";
-      try {
-        // Plugin API expects prompt with delivery queue; try multiple shapes
-        const promptApi = ctx.session as unknown as { prompt: (arg: unknown) => Promise<void> };
-        try {
-          await promptApi.prompt({ sessionID, text: replayText, delivery: "queue" });
-        } catch (firstErr) {
-          // fallback shape: {sessionID, prompt: {text: replayText}, delivery}
-          log(`prompt shape1 failed, trying shape2: ${String(firstErr)}`);
-          await promptApi.prompt({ sessionID, prompt: { text: replayText }, delivery: "queue" } as unknown as Record<string, unknown>);
-        }
-        log(`re-dispatched prompt sid=${sessionID.slice(0,8)} len=${replayText.length}`);
-      } catch (e) {
-        log(`prompt replay failed sid=${sessionID.slice(0,8)} err=${String(e)}`);
+
+
+      const fresh = store.get(sessionID);
+      store.set(sessionID, { chain, cursor: nextIdx, attemptCount: nextIdx, holdUntil: Date.now() + HOLD_MS, lastError: errorRaw, stopModels: fresh?.stopModels ?? st?.stopModels, callerTried: fresh?.callerTried ?? st?.callerTried });
+      log(`fallback sid=${sessionID.slice(0,8)} agent=${chainKey} ${attemptCount}->${nextIdx} model=${parsed.providerID}/${parsed.modelID} variant=${next.variant ?? "-"}`);
+
+      // switchModel: verify signature {sessionID, model:{id,providerID,variant?}}
+      if (await switchAndReplay(sessionID, parsed.providerID, parsed.modelID, next.variant, "fallback")) {
+        appendLedger({ agent: chainKey, event: "fallback", model: `${parsed.providerID}/${parsed.modelID}` });
       }
     }
 
@@ -358,6 +492,10 @@ export const plugin = Plugin.define({
             const sid = extractSessionID(ev.data);
             if (sid) {
               store.delete(sid);
+              delete lastPrompt[sid];
+              delete lastPromptAgent[sid];
+              delete prevPromptAgent[sid];
+              releaseFallbackClaims(sid);
               log(`fallback state cleared sid=${sid.slice(0,8)}`);
             }
           }
@@ -376,8 +514,8 @@ export const plugin = Plugin.define({
         try { unwatchFile(p); } catch {}
       }
       clearInterval(pollNew);
-      store.stopPrune();
-      store.cleanup();
+      // Shared store intentionally survives dispose: other setup() loops in
+      // this process still coordinate through it. Prune timer is unref'd.
       log("dispose done");
     };
   },

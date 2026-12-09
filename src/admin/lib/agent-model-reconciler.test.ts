@@ -20,10 +20,10 @@ afterEach(() => {
   clearModelMetadataCache();
 });
 
-function fixture(options: { configured?: string; pinned?: boolean; failWrite?: boolean; password?: boolean; unhealthy?: boolean } = {}) {
+function fixture(options: { configured?: string; failWrite?: boolean; password?: boolean; emptyGeneral?: boolean; unhealthy?: boolean } = {}) {
   const calls: string[] = [];
   let restarts = 0;
-  const routing: RoutingConfig = { version: 1, chains: Object.fromEntries(V2_SUBAGENT_AGENTS.map((name) => [name, { chain: [{ model: name === "general" ? options.configured ?? "p/alpha" : "p/alpha" }] }])) };
+  const routing: RoutingConfig = { version: 1, chains: Object.fromEntries(V2_SUBAGENT_AGENTS.map((name) => [name, { chain: name === "general" && options.emptyGeneral ? [] : [{ model: name === "general" ? options.configured ?? "p/alpha" : "p/alpha" }] }])) };
   const lock = createTestReconcileLock();
   const deps: AgentModelsDeps = {
     reconcileLockPath: lock,
@@ -36,7 +36,7 @@ function fixture(options: { configured?: string; pinned?: boolean; failWrite?: b
       if (command.includes("jq -c '.'")) return result(routing);
       if (command.includes(".chains[$agent]")) return result("", options.failWrite ? 1 : 0);
       if (command.includes("agent-model-policy.json")) return result({ mode: "free" });
-      if (command.includes("agent-model-pinned.json")) return result({ version: 1, agents: options.pinned ? ["general"] : [] });
+      if (command.includes("agent-model-pinned.json")) return result({ version: 1, agents: [] });
       if (command.includes('AGENT=')) {
         if (options.unhealthy) return result({});
         return result({ info: { role: "assistant", modelID: "alpha", providerID: "p" } });
@@ -59,35 +59,44 @@ describe("native V2 model reconciliation", () => {
     expect(ctx.calls.some((c) => c.includes(".omo"))).toBe(false);
   });
 
-  test.each(["missing/old", "p/retired", "invalid"])("replaces unusable unpinned config %s via native policy", async (configured) => {
+  test.each(["missing/old", "p/retired"])("leaves non-empty chain %s untouched (fill-only, never replaces)", async (configured) => {
     const ctx = fixture({ configured });
+    const result = await ctx.reconciler.reconcileAll();
+    expect(result).toMatchObject({ changed: 0, applied: 0, failed: 0, agents: [] });
+    expect(ctx.calls.some((c) => c.includes(".chains[$agent].chain"))).toBe(false);
+    expect(ctx.restarts).toBe(0);
+  });
+
+  test("unparsable chain entry counts as empty and gets filled", async () => {
+    const ctx = fixture({ configured: "invalid" });
+    const result = await ctx.reconciler.reconcileAll();
+    expect(result).toMatchObject({ changed: 1, applied: 1, failed: 0, agents: ["general"] });
+    expect(ctx.restarts).toBe(1);
+  });
+
+  test("fills an empty chain from policy and leaves other chains untouched", async () => {
+    const ctx = fixture({ emptyGeneral: true });
     const result = await ctx.reconciler.reconcileAll();
     expect(result).toMatchObject({ changed: 1, applied: 1, failed: 0, agents: ["general"] });
     expect(ctx.calls.some((c) => c.includes(".chains[$agent].chain"))).toBe(true);
     expect(ctx.restarts).toBe(1);
   });
 
-  test("preserves pinned manual configuration even outside the current catalog", async () => {
-    const ctx = fixture({ configured: "offline/manual", pinned: true });
+  test("preserves manual configuration even outside the current catalog", async () => {
+    const ctx = fixture({ configured: "offline/manual" });
     expect(await ctx.reconciler.reconcileAll()).toMatchObject({ changed: 0 });
     expect(ctx.restarts).toBe(0);
   });
 
   test("does not invent a replacement when metadata is unavailable", async () => {
     globalThis.fetch = Object.assign(async () => { throw new Error("offline"); }, { preconnect: originalFetch.preconnect });
-    const ctx = fixture({ configured: "missing/old" });
+    const ctx = fixture({ emptyGeneral: true });
     expect(await ctx.reconciler.reconcileAll()).toMatchObject({ changed: 0, failed: 0 });
     expect(ctx.restarts).toBe(0);
   });
 
-  test("does not replace config when no free candidate responds successfully", async () => {
-    const ctx = fixture({ configured: "missing/old", unhealthy: true });
-    expect(await ctx.reconciler.reconcileAll()).toMatchObject({ changed: 0 });
-    expect(ctx.restarts).toBe(0);
-  });
-
-  test("counts native routing write failures without restarting", async () => {
-    const ctx = fixture({ configured: "missing/old", failWrite: true });
+  test("counts fill write failures without restarting", async () => {
+    const ctx = fixture({ emptyGeneral: true, failWrite: true });
     expect(await ctx.reconciler.reconcileAll()).toMatchObject({ changed: 1, applied: 0, failed: 1 });
     expect(ctx.restarts).toBe(0);
   });
@@ -99,7 +108,7 @@ describe("native V2 model reconciliation", () => {
   });
 
   test("does not remove another owner's lock and resumes once it is released", async () => {
-    const ctx = fixture({ configured: "missing/old" });
+    const ctx = fixture({ emptyGeneral: true });
     mkdirSync(ctx.lock, { recursive: true });
     try {
       expect(await ctx.reconciler.reconcileAll()).toMatchObject({ changed: 0 });

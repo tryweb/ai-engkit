@@ -372,7 +372,7 @@ function parseAgentModelSet(payload: unknown): AgentModelSetPayload | null {
   } else {
     // V2-only: validate as native agent chain. An empty chain is the "clear the
     // configured model" command (applyAgentModel reports status "cleared");
-    // validateAgentChain requires 1..10 entries, so only non-empty chains are
+    // validateAgentChain requires 1..5 entries, so only non-empty chains are
     // validated here.
     if (chainRaw.length > 0 && validateAgentChain(chainRaw) !== null) return null;
   }

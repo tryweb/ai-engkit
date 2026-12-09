@@ -46,6 +46,7 @@ import { isOpenCodeV2 } from "./lib/opencode-v2";
 import { collectAgentModelState, createAgentModelsLib } from "./lib/agent-models";
 import { createLspReconciler } from "./lib/lsp-reconciler";
 import { createMaintenanceScheduler } from "./lib/maintenance-scheduler";
+import { startHourlyAgentModelFill } from "./lib/agent-model-reconciler";
 import { createHostMaintenanceScheduler } from "./lib/host-maintenance-scheduler";
 import { createHostMaintenanceRoutes } from "./routes/host-maintenance";
 import { createGitHostingAuthScheduler } from "./lib/git-hosting-auth-scheduler";
@@ -421,6 +422,7 @@ export default {
 };
 
 export const maintenanceScheduler = createMaintenanceScheduler();
+export const hourlyAgentModelFill = startHourlyAgentModelFill();
 export const hostMaintenanceScheduler = createHostMaintenanceScheduler({
   isUpgradeRunning: () => getUpgradeStatus().state === "running",
 });
@@ -429,6 +431,7 @@ export const gitHostingAuthScheduler = createGitHostingAuthScheduler();
 const stopSchedulers = (): void => {
   gitHostingAuthScheduler.stop();
   hostMaintenanceScheduler.stop();
+  hourlyAgentModelFill.stop();
 };
 
 process.once("SIGTERM", stopSchedulers);

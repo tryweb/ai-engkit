@@ -10,6 +10,7 @@ export function nativeFixture(options: {
   password?: string | null;
   failWrite?: boolean;
   connected?: string[];
+  extraModels?: string[];
 } = {}) {
   const routing = options.routing ?? { version: 1, chains: {
     general: { chain: [{ model: "opencode/big-pickle" }] },
@@ -29,7 +30,14 @@ export function nativeFixture(options: {
       if (command.includes(".chains[$agent]")) return out("", options.failWrite ? 1 : 0);
       if (command.includes("agent-model-pinned.json")) return out({ version: 1, agents: [] });
       if (command.includes("/api/provider")) return out({ data: (options.connected ?? ["opencode"]).map((id) => ({ id })) });
-      if (command.includes("/api/model")) return out({ data: [{ id: "big-pickle", providerID: "opencode", enabled: true, status: "active" }] });
+      if (command.includes("/api/model")) {
+        const base = [{ id: "big-pickle", providerID: "opencode", enabled: true, status: "active" }];
+        for (const ref of options.extraModels ?? []) {
+          const [providerID, ...rest] = ref.split("/");
+          if (providerID && rest.length) base.push({ id: rest.join("/"), providerID, enabled: true, status: "active" });
+        }
+        return out({ data: base });
+      }
       if (command.includes("/api/agent")) return out({ data: ["general", "explore", "librarian", "build"].map((id) => ({ id, mode: id === "build" ? "primary" : "subagent", model: { id: "big-pickle", providerID: "opencode" } })) });
       if (command.includes("/api/session")) {
         const model = options.requestModel === undefined ? "opencode/big-pickle" : options.requestModel;

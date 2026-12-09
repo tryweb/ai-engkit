@@ -320,98 +320,29 @@ function decidingDimensions(
   if (w.output > 0) parts.push("outputFit");
   return parts;
 }
-function isHighRiskRole(role: string): boolean {
-  return role === "review" || role === "deep-reasoning";
-}
-
-function tieGroup(
-  sorted: readonly ScoredCandidate[],
-  mode: SuggestionMode,
-): ScoredCandidate[] {
-  if (sorted.length === 0) return [];
-  const top = sorted[0];
-  if (top === undefined) return [];
-  if (mode === "free") {
-    return sorted.filter((c) => c.roleScore === top.roleScore);
-  }
-  if (mode === "economy") {
-    return sorted.filter(
-      (c) =>
-        c.effectiveCost === top.effectiveCost && c.roleScore === top.roleScore,
-    );
-  }
-  return sorted.filter((c) => c.roleScore === top.roleScore);
-}
-
-function selectDiverseWinner(
-  sorted: readonly ScoredCandidate[],
-  mode: SuggestionMode,
-  profile: RoleProfile,
-  codingModel: string | null,
-  modelReuse: ReadonlyMap<string, number>,
-  providerReuse: ReadonlyMap<string, number>,
-): { winner: ScoredCandidate; diversified: boolean; crossReview: boolean } {
-  if (sorted.length === 0) throw new Error("selectDiverseWinner: empty sorted");
-  const group = tieGroup(sorted, mode);
-  if (group.length <= 1) {
-    const w = sorted[0];
-    if (w === undefined) throw new Error("selectDiverseWinner: missing top");
-    return { winner: w, diversified: false, crossReview: false };
-  }
-  const baselineRef = group[0]?.reference ?? sorted[0]?.reference ?? "";
-  const candidates = [...group];
-  const highRisk = isHighRiskRole(profile.role);
-  const crossReviewActive = highRisk && codingModel !== null;
-  candidates.sort((a, b) => {
-    if (crossReviewActive && codingModel !== null) {
-      const aDiff = a.reference !== codingModel ? 0 : 1;
-      const bDiff = b.reference !== codingModel ? 0 : 1;
-      if (aDiff !== bDiff) return aDiff - bDiff;
-    }
-    const aModelReuse = modelReuse.get(a.reference) ?? 0;
-    const bModelReuse = modelReuse.get(b.reference) ?? 0;
-    if (aModelReuse !== bModelReuse) return aModelReuse - bModelReuse;
-    const aProvReuse = providerReuse.get(a.providerId) ?? 0;
-    const bProvReuse = providerReuse.get(b.providerId) ?? 0;
-    if (aProvReuse !== bProvReuse) return aProvReuse - bProvReuse;
-    return compareReferences(a.reference, b.reference);
-  });
-  const winner = candidates[0];
-  if (winner === undefined) throw new Error("selectDiverseWinner: missing winner");
-  const diversified = winner.reference !== baselineRef;
-  const crossReview =
-    diversified &&
-    crossReviewActive &&
-    winner.reference !== codingModel &&
-    group.some((c) => c.reference === codingModel);
-  return { winner, diversified, crossReview };
-}
-
 function reasonFor(
   mode: SuggestionMode,
   profile: RoleProfile,
   candidate: ScoredCandidate,
   heuristic: boolean,
-  diversityMarker: string | null,
 ): string {
   const scoreStr = candidate.roleScore.toFixed(2);
   const role = profile.role;
   const ref = candidate.reference;
-  const diversitySuffix = diversityMarker === null ? "" : ` · ${diversityMarker}`;
   if (mode === "economy") {
     const costStr = Number.isFinite(candidate.effectiveCost)
       ? `cost ${candidate.effectiveCost.toFixed(2)}`
       : "cost unknown";
     return capReason(
-      `${mode} · role ${role} · score ${scoreStr} · ${costStr} · ${ref}${diversitySuffix}`,
+      `${mode} · role ${role} · score ${scoreStr} · ${costStr} · ${ref}`,
     );
   }
   const dims = decidingDimensions(profile, heuristic).join(",");
   const base = `${mode} · role ${role} · score ${scoreStr} · ${dims} · ${ref}`;
   if (heuristic && mode === "performance")
-    return capReason(`${base} · heuristic (no comparable benchmark)${diversitySuffix}`);
-  if (mode === "free") return capReason(`${base} · zero cost · fresh${diversitySuffix}`);
-  return capReason(`${base}${diversitySuffix}`);
+    return capReason(`${base} · heuristic (no comparable benchmark)`);
+  if (mode === "free") return capReason(`${base} · zero cost · fresh`);
+  return capReason(`${base}`);
 }
 export function suggestForMode(input: PolicyInput): PolicyOutput {
   const joined = joinCandidates(
@@ -421,9 +352,6 @@ export function suggestForMode(input: PolicyInput): PolicyOutput {
     input.capabilities,
   );
   const suggestions = new Map<string, AgentSuggestion>();
-  const modelReuse = new Map<string, number>();
-  const providerReuse = new Map<string, number>();
-  let codingModel: string | null = null;
   for (const agent of input.agents) {
     const profile = profileForAgent(agent);
     let sorted: ScoredCandidate[] = [];
@@ -450,16 +378,9 @@ export function suggestForMode(input: PolicyInput): PolicyOutput {
       heuristic = res.heuristic;
     }
     if (sorted.length === 0) continue;
-    const { winner, diversified, crossReview } = selectDiverseWinner(
-      sorted,
-      input.mode,
-      profile,
-      codingModel,
-      modelReuse,
-      providerReuse,
-    );
+    // Ties fall back to reference order; no diversification ledger.
+    const winner = sorted[0]!;
     const isPerf = input.mode === "performance";
-    const marker = diversified ? (crossReview ? "cross-review" : "diversity") : null;
     suggestions.set(agent, {
       model: winner.reference,
       metadata: toSuggestionMetadata(winner.metadata),
@@ -468,19 +389,9 @@ export function suggestForMode(input: PolicyInput): PolicyOutput {
         profile,
         winner,
         isPerf ? heuristic : false,
-        marker,
       ),
       heuristic: isPerf ? heuristic : false,
     });
-    modelReuse.set(
-      winner.reference,
-      (modelReuse.get(winner.reference) ?? 0) + 1,
-    );
-    providerReuse.set(
-      winner.providerId,
-      (providerReuse.get(winner.providerId) ?? 0) + 1,
-    );
-    if (agent === "sisyphus-junior") codingModel = winner.reference;
   }
   return {
     mode: input.mode,

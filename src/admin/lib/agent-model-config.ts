@@ -36,11 +36,14 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+export const MAX_CHAIN_ENTRIES = 5;
+
 export function validateFallbackModels(input: unknown): string | null {
   if (!isRecord(input)) return "Request body must be a JSON object";
   if (!Array.isArray(input.entries)) return "entries must be an array of { model, variant? }";
-  if (input.entries.length > 1) return "at most one model entry is supported (entries[0] is the primary)";
+  if (input.entries.length > MAX_CHAIN_ENTRIES) return `at most ${MAX_CHAIN_ENTRIES} ordered chain entries are supported (entries[0] is the primary, the rest are failover)`;
 
+  const seen = new Set<string>();
   for (const entry of input.entries) {
     if (!isRecord(entry)) return "each entry must be an object";
     if (typeof entry.model !== "string" || entry.model.trim().length === 0) {
@@ -49,6 +52,8 @@ export function validateFallbackModels(input: unknown): string | null {
     if (!MODEL_REFERENCE_PATTERN.test(entry.model)) {
       return "each model must use the provider/model format";
     }
+    if (seen.has(entry.model)) return `duplicate chain entry: ${entry.model}`;
+    seen.add(entry.model);
     if (entry.variant !== undefined && !VARIANTS.some((variant) => variant === entry.variant)) {
       return `variant must be one of ${VARIANTS.join(", ")}`;
     }
@@ -69,10 +74,14 @@ export function validateChainEntry(entry: unknown): string | null {
 
 export function validateAgentChain(chain: unknown): string | null {
   if (!Array.isArray(chain)) return "chain must be an array";
-  if (chain.length < 1 || chain.length > 10) return "chain must have 1..10 entries";
+  if (chain.length < 1 || chain.length > MAX_CHAIN_ENTRIES) return `chain must have 1..${MAX_CHAIN_ENTRIES} ordered entries (first is primary, rest are failover)`;
+  const seen = new Set<string>();
   for (const entry of chain) {
     const err = validateChainEntry(entry);
     if (err !== null) return err;
+    const model = (entry as Record<string, unknown>).model as string;
+    if (seen.has(model)) return `duplicate chain entry: ${model}`;
+    seen.add(model);
   }
   return null;
 }
@@ -91,11 +100,11 @@ export function validateRoutingConfig(input: unknown): { readonly valid: boolean
   if (isRecord(chains)) {
     for (const [agent, value] of Object.entries(chains)) {
       if (!isRecord(value) || !Array.isArray((value as Record<string, unknown>).chain)) {
-        perAgentErrors.push(`agent ${agent}: chain must be an array 1..10`);
+        perAgentErrors.push(`agent ${agent}: chain must be an array 1..${MAX_CHAIN_ENTRIES}`);
         continue;
       }
       const chain = (value as Record<string, unknown>).chain as unknown[];
-      if (chain.length < 1 || chain.length > 10) perAgentErrors.push(`agent ${agent}: chain must have 1..10 entries`);
+      if (chain.length < 1 || chain.length > MAX_CHAIN_ENTRIES) perAgentErrors.push(`agent ${agent}: chain must have 1..${MAX_CHAIN_ENTRIES} entries`);
       else {
         for (const entry of chain) {
           const e = validateChainEntry(entry);
@@ -217,6 +226,8 @@ export function parseRoutingConfig(stdout: string): RoutingConfig {
       }
       validEntries.push(ce);
     }
+    // Tolerant read: accept up to 10 entries so hand-written longer chains
+    // still load; writes are clamped to MAX_CHAIN_ENTRIES by validation.
     if (validEntries.length < 1 || validEntries.length > 10) continue;
     const ac: AgentChain = { chain: validEntries };
     if (typeof value.cooldownSeconds === "number" && value.cooldownSeconds >= 1 && value.cooldownSeconds <= 3600) (ac as { cooldownSeconds?: number }).cooldownSeconds = value.cooldownSeconds;

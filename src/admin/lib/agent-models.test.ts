@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { collectAgentModelState, createAgentModelsLib, type AgentModelStateSource } from "./agent-models";
+import { collectAgentModelState, chainChangeLine, createAgentModelsLib, type AgentModelStateSource } from "./agent-models";
 import { V2_SUBAGENT_AGENTS, type AgentModelsDeps, type FallbackModelEntry, type RoutingConfig } from "./agent-model-types";
 
 function fixture(options: {
@@ -121,8 +121,9 @@ describe("V2 apply and verification", () => {
   test("clearing removes routing and native head overrides", async () => {
     const ctx = fixture();
     expect(await ctx.lib.applyAndVerify("librarian", [])).toMatchObject({ ok: true, status: "cleared" });
-    expect(ctx.calls[1]).toContain("del(.chains[$agent])");
-    expect(ctx.calls[1]).toContain(".agent[$agent]");
+    const write = ctx.calls.find((c) => c.includes("del(.chains[$agent])"));
+    expect(write).toBeDefined();
+    expect(write).toContain(".agent[$agent]");
   });
 
   test.each(["snapshot", "write"] as const)("%s failure prevents restart", async (fail) => {
@@ -183,6 +184,24 @@ describe("V2 apply and verification", () => {
   });
 });
 
+describe("chain-change audit lines", () => {
+  test("carries agent, old, new, source, and effect with a stable prefix", () => {
+    const line = chainChangeLine("explore", ["p/a"], ["p/b", "p/c"], "admin-apply", "restart-ok");
+    expect(line.startsWith("[agent-models] chain-change ")).toBe(true);
+    expect(line).toContain("agent=explore");
+    expect(line).toContain("old=[p/a]");
+    expect(line).toContain("new=[p/b,p/c]");
+    expect(line).toContain("source=admin-apply");
+    expect(line).toContain("effect=restart-ok");
+  });
+
+  test("rollback and reconciler-fill sources are representable", () => {
+    expect(chainChangeLine("junior", ["p/x"], ["p/y"], "rollback", "restart-ok")).toContain("source=rollback");
+    expect(chainChangeLine("general", [], ["p/z"], "reconciler-fill", "restart-ok")).toContain("old=[]");
+    expect(chainChangeLine("general", ["p/z"], [], "clear", "restart-ok")).toContain("new=[]");
+  });
+});
+
 describe("native V2 model state", () => {
   function stateSource(chain: FallbackModelEntry[], requestModel: string | null = null): AgentModelStateSource {
     return {
@@ -191,7 +210,6 @@ describe("native V2 model state", () => {
       fetchProviderSnapshot: async () => ({ connectedProviders: ["openai"], catalog: ["openai/primary"] }),
       fetchSubagentNames: async () => ["librarian", "build"],
       fetchRecentRequestModels: async () => ({ models: requestModel === null ? [] : [{ agent: "librarian", providerID: requestModel.split("/")[0]!, modelID: requestModel.split("/").slice(1).join("/"), completedAt: 123 }], truncated: false }),
-      readPinnedAgents: async () => new Set(["librarian"]),
     };
   }
 
@@ -204,14 +222,14 @@ describe("native V2 model state", () => {
     const source = stateSource([{ model: "openai/primary" }, { model: "openai/fallback" }], request);
     const state = await collectAgentModelState(source, "pw");
     expect(state.agents.map((a) => a.name)).toEqual([...V2_SUBAGENT_AGENTS].sort());
-    expect(state.agents.find((a) => a.name === "librarian")).toMatchObject({ effectiveness, pinned: true, providerConnected: true });
+    expect(state.agents.find((a) => a.name === "librarian")).toMatchObject({ effectiveness, pinned: false, providerConnected: true });
     expect(state.agents.some((a) => a.name === "build")).toBe(false);
   });
 
   test("without a password state does not call authenticated endpoints", async () => {
     const source = stateSource([{ model: "openai/primary" }]);
     const forbidden = async (): Promise<never> => { throw new Error("authenticated call"); };
-    const state = await collectAgentModelState({ ...source, fetchResolvedAgentModels: forbidden, fetchSubagentNames: forbidden, fetchRecentRequestModels: forbidden, readPinnedAgents: forbidden }, null);
+    const state = await collectAgentModelState({ ...source, fetchResolvedAgentModels: forbidden, fetchSubagentNames: forbidden, fetchRecentRequestModels: forbidden }, null);
     expect(state.hasPassword).toBe(false);
     expect(state.agents.every((a) => a.resolved === null && a.requestVerified === null)).toBe(true);
   });

@@ -27,7 +27,7 @@ import { execInAiDev } from "./docker";
 import { readEnvFile } from "./env";
 import { restartManagedOpenCode } from "./restart-ai-dev";
 import { parseModelReference } from "./model-probe";
-import { readPinnedAgents } from "./agent-model-pinned";
+import { summarizeLedger, ledgerPath } from "./spend-ledger";
 
 export {
   buildRoutingWriteCommand,
@@ -70,8 +70,41 @@ export interface ApplyJob {
   error: string | null;
 }
 
+export type AgentModelChangeSource = "admin-apply" | "suggestion-apply" | "reconciler-fill" | "clear" | "rollback";
+
+/** Stable greppable audit line for every persisted chain change. */
+export function chainChangeLine(agent: string, oldChain: readonly string[], newChain: readonly string[], source: AgentModelChangeSource, effect: string): string {
+  return `[agent-models] chain-change agent=${agent} old=[${oldChain.join(",")}] new=[${newChain.join(",")}] source=${source} effect=${effect}`;
+}
+
 export function createAgentModelsLib(deps: AgentModelsDeps = REAL_DEPS) {
   const live = createAgentModelLiveClient(deps);
+
+  /** Old chains from a `snapshotRoutingConfig` file pair (snapR:snapO). */
+  async function snapshotOldChains(snapshotFile: string | null): Promise<ReadonlyMap<string, readonly string[]>> {
+    const out = new Map<string, readonly string[]>();
+    if (snapshotFile === null) return out;
+    const [snapR] = snapshotFile.split(":");
+    if (!snapR) return out;
+    const result = await deps.exec(`cat '${snapR}' 2>/dev/null || echo '{}'`, 10_000);
+    if (result.exitCode !== 0) return out;
+    const routing = parseRoutingConfig(result.stdout);
+    for (const [agent, chainVal] of Object.entries(routing.chains)) {
+      out.set(agent, chainVal.chain.map((e) => e.model));
+    }
+    return out;
+  }
+
+  /** Emit one chain-change audit line per change. */
+  async function logBatchEffect(snapshotFile: string | null, changes: readonly AgentModelChange[], source: AgentModelChangeSource, effect: string): Promise<void> {
+    const old = await snapshotOldChains(snapshotFile);
+    for (const change of changes) {
+      const newChain = change.entries.map((e) => e.model);
+      const effectiveSource = newChain.length === 0 ? "clear" : source;
+      // eslint-disable-next-line no-console
+      console.error(chainChangeLine(change.agent, old.get(change.agent) ?? [], newChain, effectiveSource, effect));
+    }
+  }
 
   async function readRoutingConfig(): Promise<RoutingConfig> {
     const result = await deps.exec(`jq -c '.' ${ROUTING_CONFIG} 2>/dev/null || echo '{"version":1,"chains":{}}'`, 10_000);
@@ -263,7 +296,7 @@ export function createAgentModelsLib(deps: AgentModelsDeps = REAL_DEPS) {
     return applyJobs.get(jobId) ?? null;
   }
 
-  async function applyAndVerifyBatch(changes: readonly AgentModelChange[], verification: VerificationMode = "readiness"): Promise<ReadonlyMap<string, ApplyResult>> {
+  async function applyAndVerifyBatch(changes: readonly AgentModelChange[], verification: VerificationMode = "readiness", source: AgentModelChangeSource = "admin-apply"): Promise<ReadonlyMap<string, ApplyResult>> {
     const backendTimeoutMs = verification === "inference" ? 300_000 : 180_000;
     const timeoutError: ApplyResult = { ok: false, status: "unverified", error: verification === "inference" ? "Apply timed out after 300 seconds; the configuration was written but verification did not complete. Check provider quota and try again." : "Apply timed out after 180 seconds; the configuration was written but readiness verification did not complete. Try again or check managed OpenCode health." };
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
@@ -279,6 +312,11 @@ export function createAgentModelsLib(deps: AgentModelsDeps = REAL_DEPS) {
       const results = new Map<string, ApplyResult>();
       if (changes.length === 0) return results;
 
+        const before = await readRoutingConfig();
+        const oldChains = new Map<string, readonly string[]>();
+        for (const change of changes) {
+          oldChains.set(change.agent, ((before.chains[change.agent]?.chain ?? []) as readonly ChainEntry[]).map((e) => e.model));
+        }
         const snapshot = await snapshotRoutingConfig();
         if (timedOut) {
           for (const change of changes) if (!results.has(change.agent)) results.set(change.agent, timeoutError);
@@ -317,6 +355,14 @@ export function createAgentModelsLib(deps: AgentModelsDeps = REAL_DEPS) {
         if ("error" in restart) {
           const rollback = await restoreRoutingConfig(snapshot);
           for (const change of succeeded) {
+            const newChain = (change.entries as unknown as readonly ChainEntry[]).map((e) => e.model);
+            const effectiveSource = newChain.length === 0 ? "clear" : source;
+            // eslint-disable-next-line no-console
+            console.error(chainChangeLine(change.agent, oldChains.get(change.agent) ?? [], newChain, effectiveSource, "restart_failed"));
+            if (rollback.ok) {
+              // eslint-disable-next-line no-console
+              console.error(chainChangeLine(change.agent, newChain, oldChains.get(change.agent) ?? [], "rollback", "restart-ok"));
+            }
             results.set(change.agent, rollback.ok
               ? { ok: false, status: "restart_failed", error: restart.error }
               : { ok: false, status: "rollback_failed", error: `${restart.error}; ${rollback.error ?? "rollback failed"}` });
@@ -344,10 +390,22 @@ export function createAgentModelsLib(deps: AgentModelsDeps = REAL_DEPS) {
           for (const change of succeeded) if (!results.has(change.agent)) results.set(change.agent, timeoutError);
           return results;
         }
+        for (const change of succeeded) {
+          const result = results.get(change.agent);
+          const newChain = (change.entries as unknown as readonly ChainEntry[]).map((e) => e.model);
+          const effectiveSource = newChain.length === 0 ? "clear" : source;
+          // eslint-disable-next-line no-console
+          console.error(chainChangeLine(change.agent, oldChains.get(change.agent) ?? [], newChain, effectiveSource, result?.ok === true ? "restart-ok" : `verify-${result?.ok === false ? result.status : "timeout"}`));
+        }
         const probeFailure = [...results.entries()].find(([, result]) => !result.ok && result.status === "probe_failed");
         if (probeFailure !== undefined) {
           const probeFailureError = "error" in probeFailure[1] ? probeFailure[1].error : "model probe failed";
           const rollback = await restoreRoutingConfig(snapshot);
+          for (const change of succeeded) {
+            const rolledBack = (change.entries as unknown as readonly ChainEntry[]).map((e) => e.model);
+            // eslint-disable-next-line no-console
+            console.error(chainChangeLine(change.agent, rolledBack, oldChains.get(change.agent) ?? [], "rollback", rollback.ok ? "restart-ok" : "restart_failed"));
+          }
           const recovery = rollback.ok ? await deps.restart() : { ok: false, error: "recovery restart skipped" };
           if (!rollback.ok || "error" in recovery) {
             for (const change of succeeded) {
@@ -377,13 +435,24 @@ export function createAgentModelsLib(deps: AgentModelsDeps = REAL_DEPS) {
     }
   }
 
-  async function applyAndVerify(agent: string, entries: readonly FallbackModelEntry[], verification: VerificationMode = "readiness"): Promise<ApplyResult> {
-    return (await applyAndVerifyBatch([{ agent, entries }], verification)).get(agent)
+  async function applyAndVerify(agent: string, entries: readonly FallbackModelEntry[], verification: VerificationMode = "readiness", source: AgentModelChangeSource = "admin-apply"): Promise<ApplyResult> {
+    return (await applyAndVerifyBatch([{ agent, entries }], verification, source)).get(agent)
       ?? { ok: false, status: "write_failed", error: "agent model apply returned no result" };
   }
 
   async function verifyAgent(agent: string, entries: readonly FallbackModelEntry[], verification: VerificationMode): Promise<ApplyResult> {
     return verifyAppliedAgent(agent, entries, verification);
+  }
+
+  /** Per-agent failover activity from the shared spend ledger. */
+  async function fetchLedgerSummary(): Promise<ReadonlyMap<string, { readonly events: number; readonly fallbacks: number; readonly callerFallbacks: number; readonly skips: number; readonly models: readonly string[] }>> {
+    const out = new Map<string, { readonly events: number; readonly fallbacks: number; readonly callerFallbacks: number; readonly skips: number; readonly models: readonly string[] }>();
+    const result = await deps.exec(`cat "${ledgerPath()}" 2>/dev/null || true`, 10_000);
+    if (result.exitCode !== 0 || !result.stdout.trim()) return out;
+    for (const s of summarizeLedger(result.stdout)) {
+      out.set(s.agent, { events: s.events, fallbacks: s.fallbacks, callerFallbacks: s.callerFallbacks, skips: s.skips, models: s.models });
+    }
+    return out;
   }
 
   return {
@@ -405,7 +474,8 @@ export function createAgentModelsLib(deps: AgentModelsDeps = REAL_DEPS) {
     fetchSubagentNames: live.fetchSubagentNames,
     applyAndVerify,
     verifyAgent,
-    readPinnedAgents: () => readPinnedAgents(deps),
+    logBatchEffect,
+    fetchLedgerSummary,
   };
 }
 
@@ -417,10 +487,18 @@ export type AgentModelStateSource = {
   readonly fetchProviderSnapshot: (password: string | null) => Promise<{ readonly connectedProviders: readonly string[]; readonly catalog: readonly string[] }>;
   readonly fetchSubagentNames: (password: string) => Promise<readonly string[]>;
   readonly fetchRecentRequestModels: (password: string) => Promise<{ readonly models: readonly { readonly agent: string; readonly modelID: string; readonly providerID: string; readonly completedAt: number }[]; readonly truncated: boolean; readonly warning?: string }>;
-  readonly readPinnedAgents?: () => Promise<ReadonlySet<string>>;
+  readonly fetchLedgerSummary?: () => Promise<ReadonlyMap<string, AgentLedgerActivity>>;
 };
 
 /** Per-agent view state shared by the admin UI and the center agent protocol. */
+export type AgentLedgerActivity = {
+  readonly events: number;
+  readonly fallbacks: number;
+  readonly callerFallbacks: number;
+  readonly skips: number;
+  readonly models: readonly string[];
+};
+
 export type AgentModelsViewState = {
   agents: AgentModelEntry[];
   catalog: string[];
@@ -429,6 +507,7 @@ export type AgentModelsViewState = {
   catalogAvailable: boolean;
   historyTruncated?: boolean;
   historyWarning?: string;
+  ledgerByAgent?: Record<string, AgentLedgerActivity>;
 };
 
 /** Merge configured agents with live /agent names into per-agent view entries. */
@@ -436,13 +515,13 @@ export async function collectAgentModelState(
   lib: AgentModelStateSource,
   password: string | null,
 ): Promise<AgentModelsViewState> {
-  const [routing, resolvedMap, providerSnapshot, subagentNames, pinnedAgents] = await Promise.all([
+  const [routing, resolvedMap, providerSnapshot, subagentNames] = await Promise.all([
     lib.readRoutingConfig(),
     password !== null ? lib.fetchResolvedAgentModels(password) : Promise.resolve(null),
     lib.fetchProviderSnapshot(password),
     password !== null ? lib.fetchSubagentNames(password) : Promise.resolve([]),
-    password !== null && typeof lib.readPinnedAgents === "function" ? lib.readPinnedAgents() : Promise.resolve(new Set<string>()),
   ]);
+  const ledgerByAgent = typeof lib.fetchLedgerSummary === "function" ? await lib.fetchLedgerSummary().catch(() => new Map()) : new Map();
   const config: Record<string, AgentModelConfig> = {};
   for (const [agent, chainVal] of Object.entries(routing.chains)) {
     const chain = chainVal.chain;
@@ -548,7 +627,7 @@ export async function collectAgentModelState(
       lastSuccessfulRequestAt: request?.completedAt ?? null,
       providerConnected,
       source,
-      pinned: pinnedAgents.has(name),
+      pinned: false,
       invalid: entry?.invalid ?? false,
       effectiveness,
     };
@@ -560,6 +639,7 @@ export async function collectAgentModelState(
     providers: [...providerSnapshot.connectedProviders].sort(),
     hasPassword: password !== null,
     catalogAvailable: providerSnapshot.catalog.length > 0,
+    ledgerByAgent: Object.fromEntries(ledgerByAgent.entries()),
     ...(recentRequestResult.truncated ? { historyTruncated: true, historyWarning: recentRequestResult.warning } : {}),
   };
 }

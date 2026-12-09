@@ -8,30 +8,36 @@ function request(ctx: ReturnType<typeof nativeFixture>, path: string, body: unkn
 const entries = [{ model: "opencode/big-pickle" }];
 
 describe("native V2 agent model writes", () => {
-  test("writes a native chain, reports configured and pins the agent", async () => {
+  test("writes a native chain and reports configured", async () => {
     const ctx = nativeFixture({ routing: { version: 1, chains: {} } });
     const res = await request(ctx, "/api/agent-models/librarian", { entries });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ ok: true, status: "configured", requestVerified: null });
     expect(ctx.restarts).toBe(1);
     expect(ctx.calls.some((c) => c.includes(".chains[$agent].chain"))).toBe(true);
-    expect(ctx.calls.some((c) => c.includes("agent-model-pinned.json.tmp"))).toBe(true);
     expect(ctx.calls.some((c) => c.includes(".omo"))).toBe(false);
   });
 
-  test.each(["entries", "chain"])("accepts a fallback chain via %s", async (key) => {
-    const ctx = nativeFixture({ routing: { version: 1, chains: {} } });
-    const res = await request(ctx, "/api/agent-models/librarian", { [key]: [...entries, ...entries] });
+  test.each(["entries", "chain"])("accepts a multi-entry failover chain via %s", async (key) => {
+    const ctx = nativeFixture({ routing: { version: 1, chains: {} }, extraModels: ["opencode/other-model"] });
+    const two = [{ model: "opencode/big-pickle" }, { model: "opencode/other-model" }];
+    const res = await request(ctx, "/api/agent-models/librarian", { [key]: two });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ ok: true, status: "configured" });
   });
 
-  test("clears an existing native chain and removes its pin", async () => {
+  test("rejects a chain with duplicate entries", async () => {
+    const ctx = nativeFixture({ routing: { version: 1, chains: {} } });
+    const res = await request(ctx, "/api/agent-models/librarian", { entries: [...entries, ...entries] });
+    expect(res.status).toBe(400);
+    expect(ctx.restarts).toBe(0);
+  });
+
+  test("clears an existing native chain", async () => {
     const ctx = nativeFixture();
     const res = await request(ctx, "/api/agent-models/general", { entries: [] });
     expect(await res.json()).toMatchObject({ ok: true, status: "cleared" });
     expect(ctx.calls.some((c) => c.includes("del(.chains[$agent])"))).toBe(true);
-    expect(ctx.calls.some((c) => c.includes("agent-model-pinned.json.tmp"))).toBe(true);
   });
 
   test.each([null, [], {}, { entries: "bad" }, { entries: [{ model: "bad" }] }, { entries: [{ model: "opencode/big-pickle", variant: 3 }] }, { entries: Array(11).fill(entries[0]) }, { entries, verification: "bad" }])("rejects invalid payload %j before writing", async (body) => {
@@ -58,12 +64,11 @@ describe("native V2 agent model writes", () => {
     expect((await request(ctx, "/api/agent-models/general", { entries })).status).toBe(409);
   });
 
-  test("write failures are reported and do not restart or pin", async () => {
+  test("write failures are reported and do not restart", async () => {
     const ctx = nativeFixture({ routing: { version: 1, chains: {} }, failWrite: true });
     const res = await request(ctx, "/api/agent-models/librarian", { entries });
     expect(await res.json()).toMatchObject({ ok: false, status: "write_failed", error: "jq routing write failed" });
     expect(ctx.restarts).toBe(0);
-    expect(ctx.calls.some((c) => c.includes("agent-model-pinned.json.tmp"))).toBe(false);
   });
 
   test("batch apply returns 202 and finishes via job poll", async () => {
@@ -125,7 +130,7 @@ describe("native V2 read-only verification", () => {
     const inference = verification !== "readiness";
     expect(data.summary).toMatchObject({ total: 2, healthy: inference ? 2 : 0, configured: inference ? 0 : 2, failed: 0 });
     expect(ctx.restarts).toBe(0);
-    expect(ctx.calls.some((c) => c.includes("snap_r=") || c.includes(".chains[$agent].chain") || c.includes("agent-model-pinned.json.tmp"))).toBe(false);
+    expect(ctx.calls.some((c) => c.includes("snap_r=") || c.includes(".chains[$agent].chain"))).toBe(false);
     expect(ctx.calls.filter((c) => c.includes("AGENT="))).toHaveLength(inference ? 2 : 0);
     expect(JSON.stringify(ctx.routing)).toBe(before);
   });

@@ -99,8 +99,8 @@ describe("AgentModelsPage empty suggestions state", () => {
   });
 });
 
-describe("AgentModelsPage pinned badge", () => {
-  it("shows pinned badge for manually configured agents", () => {
+describe("AgentModelsPage manual record", () => {
+  it("states that a non-empty chain is the manual record (pin retired)", () => {
     const html = render({
       agents: [
         {
@@ -112,11 +112,11 @@ describe("AgentModelsPage pinned badge", () => {
           source: "configured",
           effectiveness: "awaiting_request",
           invalid: false,
-          pinned: true,
+          pinned: false,
         } as never,
       ],
     });
-    expect(html).toContain("Pinned");
+    expect(html).toContain("Retired");
     expect(html).toContain("Manual pin");
   });
 

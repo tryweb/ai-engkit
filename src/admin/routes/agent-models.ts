@@ -14,7 +14,6 @@ import { listUnhealthyModels, parseModelReference, probeModel } from "../lib/mod
 import { AgentModelsPage } from "../views/agent-models";
 import { validateAgentChain } from "../lib/agent-model-config";
 import { readAgentModelPolicy, writeAgentModelPolicy } from "../lib/agent-model-policy";
-import { setPinnedAgent } from "../lib/agent-model-pinned";
 
 function normalizeChainEntries(raw: Record<string, unknown>): Array<{ model: string; variant?: string }> | null {
   const chain = (raw.chain ?? raw.entries) as unknown;
@@ -277,6 +276,8 @@ export function createAgentModelsRoutes(deps: AgentModelsDeps): Hono {
         step(`restart done ok=${!("error" in restart)}`);
         if ("error" in restart) {
           const rb = await lib.restoreRoutingConfig(snap);
+          await lib.logBatchEffect(snap, effectiveChanges, "admin-apply", "restart_failed");
+          if (rb.ok) await lib.logBatchEffect(snap, effectiveChanges, "rollback", "restart-ok");
           for (const a of job.agents) {
             results[a] = rb.ok
               ? { ok: false, status: "restart_failed", error: restart.error }
@@ -294,11 +295,8 @@ export function createAgentModelsRoutes(deps: AgentModelsDeps): Hono {
           step(`verify done ${a} ok=${r.ok} status=${r.status}`);
           results[a] = r;
           if (!r.ok) allOk = false;
-          else {
-            const change = effectiveChanges.find((ch) => ch.agent === a);
-            await setPinnedAgent(deps, a, (change?.entries.length ?? 0) > 0);
-          }
         }
+        await lib.logBatchEffect(snap, effectiveChanges, "admin-apply", "restart-ok");
         job.status = allOk ? "done" : "failed";
         job.done = { results, finishedAt: Date.now() };
         step(`job ${job.status}`);
@@ -376,9 +374,6 @@ export function createAgentModelsRoutes(deps: AgentModelsDeps): Hono {
     }
 
     const result = await reconciler.applyAgent(agent, entries, verification);
-    if (result.ok) {
-      await setPinnedAgent(deps, agent, entries.length > 0);
-    }
     return c.json(result);
   });
 

@@ -1,7 +1,6 @@
 ---
 description: Planning agent for codebase analysis and implementation planning without direct edits
 mode: primary
-model: opencode-go/kimi-k3
 permission:
   edit: deny
   bash: deny
@@ -22,7 +21,7 @@ You are the Plan agent — responsible for codebase analysis, architectural asse
 - All other tools default to ask/deny via global policy
 
 ## Model Routing Note
-Native OpenCode file-agents have no automatic fallback chain in this configuration; this file pins a single model. Multi-model fallback is handled by the V2 routing plugin.
+Do not pin a model in this agent definition. Leave model selection to the OpenCode configuration and Admin-managed V2 routing so model changes are not shadowed by a per-agent override.
 
 ## V2 Compatibility Notes
 - Do not reference `CLAUDE.md` — V2 does not load it; all project instructions live in `AGENTS.md`

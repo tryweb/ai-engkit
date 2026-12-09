@@ -168,8 +168,8 @@ describe("free/economy/performance policy differences", () => {
   });
 });
 
-describe("pinned manual configuration", () => {
-  test("keeps pinned chain even when policy would replace it", async () => {
+describe("manual chains are never replaced", () => {
+  test("keeps existing chain even when policy would replace it", async () => {
     const prev = process.env.OMO_ENABLED;
     process.env.OMO_ENABLED = "0";
     const payload = {
@@ -208,7 +208,7 @@ describe("pinned manual configuration", () => {
     }
   });
 
-  test("unpinned agent with same setup gets policy replacement", async () => {
+  test("unpinned agent with same setup is also left untouched", async () => {
     const prev = process.env.OMO_ENABLED;
     process.env.OMO_ENABLED = "0";
     const payload = {
@@ -237,7 +237,8 @@ describe("pinned manual configuration", () => {
       const { deps } = makeDeps(handlers);
       const rec = createAgentModelReconciler(deps);
       const summary = await rec.reconcileAll();
-      expect(summary.agents.includes("explore")).toBe(true);
+      expect(summary.agents.includes("explore")).toBe(false);
+      expect(summary.changed).toBe(0);
     } finally {
       globalThis.fetch = origFetch;
       if (prev === undefined) delete process.env.OMO_ENABLED;

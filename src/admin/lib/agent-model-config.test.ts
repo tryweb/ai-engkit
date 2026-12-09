@@ -15,12 +15,37 @@ describe("validateFallbackModels", () => {
     expect(validateFallbackModels({ entries: [] })).toBeNull();
   });
 
-  test("rejects multiple entries because only one primary model is supported", () => {
+  test("accepts up to five ordered entries, rejects duplicates and over-length", () => {
     expect(
       validateFallbackModels({
         entries: [{ model: "openai/gpt-5.6-sol" }, { model: "opencode/big-pickle" }],
       }),
-    ).toContain("at most one");
+    ).toBeNull();
+    expect(
+      validateFallbackModels({
+        entries: [{ model: "openai/gpt-5.6-sol" }, { model: "openai/gpt-5.6-sol" }],
+      }),
+    ).toContain("duplicate chain entry");
+    expect(
+      validateFallbackModels({
+        entries: [
+          { model: "p/m1" },
+          { model: "p/m2" },
+          { model: "p/m3" },
+          { model: "p/m4" },
+          { model: "p/m5" },
+          { model: "p/m6" },
+        ],
+      }),
+    ).toContain("at most 5");
+  });
+
+  test("validateAgentChain caps at five with duplicate detection", async () => {
+    const { validateAgentChain } = await import("./agent-model-config");
+    expect(validateAgentChain([{ model: "p/a" }, { model: "p/b" }])).toBeNull();
+    expect(validateAgentChain([{ model: "p/a" }, { model: "p/a" }])).toContain("duplicate chain entry");
+    expect(validateAgentChain([])).toContain("1..5");
+    expect(validateAgentChain([1, 2, 3, 4, 5, 6].map((i) => ({ model: `p/m${i}` })))).toContain("1..5");
   });
 
   test("rejects non-object bodies", () => {

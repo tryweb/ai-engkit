@@ -109,8 +109,19 @@ const STOP_PATTERNS = [
   "quota will reset after","quota exceeded","free usage limit","billing limit","payment required","out of credits","insufficient credits","insufficient balance","daily call limit","recharge and try",
 ];
 
-export function isRetryableModelError(error: ErrorInfo): boolean {
+/** Terminal quota/billing failure: never fail over, never retry in-session. */
+export function isQuotaStopError(error: ErrorInfo): boolean {
   if (error.name) {
+    const n = error.name.toLowerCase();
+    if (STOP_NAMES[n]) return true;
+    if (RETRYABLE_NAMES[n] || NON_RETRYABLE_NAMES[n]) return false;
+  }
+  const msg = (error.message ?? "").toLowerCase();
+  for (const p of STOP_PATTERNS) if (msg.indexOf(p) !== -1) return true;
+  return false;
+}
+
+export function isRetryableModelError(error: ErrorInfo): boolean {  if (error.name) {
     const n = error.name.toLowerCase();
     if (NON_RETRYABLE_NAMES[n]) return false;
     if (STOP_NAMES[n]) return false;

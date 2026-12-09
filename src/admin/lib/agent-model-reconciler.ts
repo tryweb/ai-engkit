@@ -2,12 +2,10 @@ import { mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { displayNameToKey } from "./agent-model-config";
-import { createAgentModelsLib, type AgentModelsLib } from "./agent-models";
+import { createAgentModelsLib, REAL_DEPS, type AgentModelsLib } from "./agent-models";
 import { fetchModelMetadata } from "./model-metadata";
 import { readAgentModelPolicy } from "./agent-model-policy";
-import { readPinnedAgents } from "./agent-model-pinned";
 import { capabilityScore, compareReferences, suggestForMode, type PolicyCapabilityCatalog, type SuggestionMode } from "./agent-model-suggestion-policy";
-import { profileForAgent } from "./agent-model-role-profiles";
 import { parseModelReference, probeModel, type ProbeResult } from "./model-probe";
 import {
   MANAGED_OPENCODE_DIR,
@@ -17,7 +15,6 @@ import {
   type AgentModelsDeps,
   type AgentModelChange,
   type ApplyResult,
-  type ChainEntry,
   type FallbackModelEntry,
   type ResolvedModel,
   type RoutingConfig,
@@ -152,28 +149,6 @@ exit 2`;
   return result.exitCode === 0 ? parseCapabilities(result.stdout) : new Map();
 }
 
-function isProvenIneligible(
-  agent: string,
-  modelRef: string,
-  metadata: ReadonlyMap<string, import("./model-metadata").NormalizedModelMetadata>,
-  capabilities: CapabilityCatalog,
-): boolean {
-  const meta = metadata.get(modelRef);
-  if (meta?.deprecated === true) return true;
-  const profile = profileForAgent(agent);
-  if (meta !== undefined) {
-    if (meta.contextLimit !== null && meta.contextLimit < profile.minContext) return true;
-    if (meta.outputLimit !== null && meta.outputLimit < profile.minOutput) return true;
-    if (profile.requiredReasoning && meta.reasoning === false) return true;
-    if (profile.requiredToolCall && meta.toolCall === false) return true;
-  }
-  if (profile.requiredAttachment) {
-    const cap = capabilities.get(modelRef);
-    if (cap?.attachment === false) return true;
-  }
-  return false;
-}
-
 export function createAgentModelReconciler(deps: AgentModelsDeps) {
   const lib: AgentModelsLib = createAgentModelsLib(deps);
   const lockPath = deps.reconcileLockPath ?? join(process.env.HOME ?? homedir(), LOCK_SUFFIX);
@@ -252,9 +227,19 @@ export function createAgentModelReconciler(deps: AgentModelsDeps) {
     return { names: [...configurable].sort(), resolved: mapped };
   }
 
+  async function archivePinnedFile(): Promise<void> {
+    // Pinned semantics are retired: a non-empty chain is the manual record.
+    // Archive the legacy file once so a stale pin list can never gate fills.
+    await deps.exec(
+      `pinned="$HOME/.config/opencode/agent-model-pinned.json" && [ -f "$pinned" ] && [ ! -f "$pinned.archived" ] && mv "$pinned" "$pinned.archived" || true`,
+      5_000,
+    );
+  }
+
   async function runOnce(): Promise<ReconcileSummary> {
     const password = lib.getServerPassword();
     if (password === null) return { changed: 0, applied: 0, failed: 0, agents: [], results: [] };
+    await archivePinnedFile();
     const config = await lib.readRoutingConfig();
     const [snapshot, state] = await Promise.all([
       lib.fetchProviderSnapshot(password),
@@ -264,12 +249,14 @@ export function createAgentModelReconciler(deps: AgentModelsDeps) {
       const policyMode = await readAgentModelPolicy(deps);
       const capabilities = await fetchCapabilityCatalog(deps, password);
       const metadata = await fetchModelMetadata();
-      const connected = new Set(snapshot.connectedProviders);
-      const catalogSet = new Set(snapshot.catalog);
       const policyCapabilities: PolicyCapabilityCatalog = new Map(
         [...capabilities.entries()].map(([k, v]) => [k, v as import("./agent-model-suggestion-policy").PolicyCapability]),
       );
-      const output = suggestForMode({
+      const emptyAgents = state.names.filter((agent) => {
+        const chain = (config as RoutingConfig).chains[agent]?.chain ?? [];
+        return chain.length === 0;
+      });
+      const output = emptyAgents.length === 0 ? { suggestions: new Map() } : suggestForMode({
         mode: policyMode,
         providers: [...snapshot.connectedProviders],
         catalog: [...snapshot.catalog],
@@ -278,150 +265,18 @@ export function createAgentModelReconciler(deps: AgentModelsDeps) {
         sourceAgeMs: metadata.sourceAgeMs,
         warnings: [...metadata.warnings],
         capabilities: policyCapabilities,
-        agents: [...state.names],
+        agents: emptyAgents,
       });
       const changed: AgentModelChange[] = [];
-      const decisions: Array<Record<string, unknown>> = [];
-      const pinnedAgents = await readPinnedAgents(deps);
-      const getChain = (agent: string): readonly ChainEntry[] | readonly FallbackModelEntry[] => {
-        return ((config as RoutingConfig).chains[agent]?.chain ?? []) as readonly ChainEntry[];
-      };
-      probes.clear();
-      probeCount = 0;
-      const shouldProbeFree = policyMode === "free" && metadata.sourceStatus === "fresh";
-      async function findHealthyFree(agent: string, initialSuggestion: string | null): Promise<{ model: string | null; probeStatus: string | null }> {
-        if (!shouldProbeFree || initialSuggestion === null) return { model: initialSuggestion, probeStatus: null };
-        let remaining = [...snapshot.catalog];
-        let current: string | null = initialSuggestion;
-        let lastStatus: string | null = null;
-        const tried = new Set<string>();
-        while (current !== null && !tried.has(current)) {
-          tried.add(current);
-          if (probeCount >= MAX_PROBES) {
-            lastStatus = "probe_budget_exhausted";
-            break;
-          }
-          const res = await probe(current);
-          lastStatus = res.status;
-          if (res.status === "healthy") return { model: current, probeStatus: res.status };
-          remaining = remaining.filter((c) => c !== current);
-          if (remaining.length === 0) break;
-          const nextOut = suggestForMode({
-            mode: policyMode,
-            providers: [...snapshot.connectedProviders],
-            catalog: remaining,
-            metadata: metadata.models,
-            sourceStatus: metadata.sourceStatus,
-            sourceAgeMs: metadata.sourceAgeMs,
-            warnings: [...metadata.warnings],
-            capabilities: policyCapabilities,
-            agents: [agent],
-          });
-          current = nextOut.suggestions.get(agent)?.model ?? null;
-        }
-        return { model: null, probeStatus: lastStatus };
-      }
-      for (const agent of state.names) {
-        const configured = getChain(agent) as readonly FallbackModelEntry[];
-        const primary = configured[0];
-        const resolved = state.resolved.get(agent);
-        const resolvedRef = resolved === undefined ? null : `${resolved.providerID}/${resolved.modelID}`;
-        const initialSuggestion = output.suggestions.get(agent)?.model ?? null;
-        let desired: readonly FallbackModelEntry[] | null = null;
-        let observedStatus = "policy";
-        let probeStatus: string | null = null;
-        if (primary !== undefined && pinnedAgents.has(agent)) {
-          desired = configured as readonly FallbackModelEntry[];
-          observedStatus = "pinned_manual";
-        } else if (primary !== undefined) {
-          const parsed = parseModelReference(primary.model);
-          const inCatalog = catalogSet.has(primary.model);
-          const connectedOk = parsed !== null && connected.has(parsed.providerID);
-          const provenBad = isProvenIneligible(agent, primary.model, metadata.models, capabilities);
-          const keep = inCatalog && connectedOk && !provenBad;
-          if (keep) {
-            desired = configured as readonly FallbackModelEntry[];
-            observedStatus = "keep_valid_configured";
-          } else if (initialSuggestion !== null) {
-            if (shouldProbeFree) {
-              const found = await findHealthyFree(agent, initialSuggestion);
-              if (found.model !== null) {
-                desired = [{ model: found.model }];
-                probeStatus = found.probeStatus;
-                observedStatus = !inCatalog ? "not_in_catalog" : !connectedOk ? "provider_not_connected" : "proven_ineligible";
-              } else {
-                desired = null;
-                probeStatus = found.probeStatus;
-                observedStatus = probeStatus === "probe_budget_exhausted" ? "probe_budget_exhausted" : "no_healthy_free_candidate";
-              }
-            } else {
-              desired = [{ model: initialSuggestion }];
-              observedStatus = !inCatalog ? "not_in_catalog" : !connectedOk ? "provider_not_connected" : provenBad ? "proven_ineligible" : "not_eligible";
-            }
-          } else {
-            desired = null;
-            observedStatus = "no_policy_suggestion";
-          }
-        } else {
-          if (initialSuggestion !== null) {
-            if (shouldProbeFree) {
-              const found = await findHealthyFree(agent, initialSuggestion);
-              if (found.model !== null) {
-                desired = [{ model: found.model }];
-                probeStatus = found.probeStatus;
-                observedStatus = "configure_policy";
-              } else {
-                desired = null;
-                probeStatus = found.probeStatus;
-                observedStatus = probeStatus === "probe_budget_exhausted" ? "probe_budget_exhausted" : "no_healthy_free_candidate";
-              }
-            } else {
-              desired = [{ model: initialSuggestion }];
-              observedStatus = "configure_policy";
-            }
-          } else {
-            desired = null;
-            observedStatus = "no_policy_suggestion";
-          }
-        }
-        const changedForAgent = desired !== null && !sameEntries(configured, desired);
-        const decision = desired === null
-          ? "no_usable_model"
-          : changedForAgent
-            ? primary === undefined ? "configure_candidate" : "replace_unusable_configured"
-            : primary === undefined ? "keep_healthy_assigned" : "keep_healthy_configured";
-        decisions.push({
-          agent,
-          configured: primary?.model ?? null,
-          assigned: resolvedRef,
-          probe: observedStatus,
-          probeStatus,
-          desired: desired?.[0]?.model ?? null,
-          policyMode,
-          sourceStatus: metadata.sourceStatus,
-          changed: changedForAgent,
-          decision,
-        });
-        if (changedForAgent && desired !== null) changed.push({ agent, entries: desired });
-      }
-      for (const decision of decisions) {
-        console.error(`[agent-models] decision ${JSON.stringify(decision)}`);
-      }
-      // Retired-model early warning: a configured pin that the live catalog
-      // no longer contains (or whose provider is disconnected) goes stale
-      // silently until something tries to use it. Surface it as a WARNING
-      // line so it is greppable in startup logs and Admin UI log views.
-      for (const decision of decisions) {
-        const probe = decision.probe as string | undefined;
-        if (probe === "not_in_catalog" || probe === "provider_not_connected" || probe === "no_usable_model") {
-          console.error(
-            `[agent-models] WARNING agent=${decision.agent} status=${probe} configured=${decision.configured ?? "none"} desired=${decision.desired ?? "none"} — the configured model pin may be retired; re-run suggestions from the Agent Models page`,
-          );
-        }
+      for (const agent of emptyAgents) {
+        const model = output.suggestions.get(agent)?.model ?? null;
+        // eslint-disable-next-line no-console
+        console.error(`[agent-models] decision ${JSON.stringify({ agent, configured: null, desired: model, policyMode, sourceStatus: metadata.sourceStatus, changed: model !== null, decision: model !== null ? "configure_candidate" : "no_usable_model" })}`);
+        if (model !== null) changed.push({ agent, entries: [{ model }] });
       }
       let failed = 0;
       const results: ReconcileAgentResult[] = [];
-      const batchResults = await lib.applyAndVerifyBatch(changed, "readiness");
+      const batchResults = await lib.applyAndVerifyBatch(changed, "readiness", "reconciler-fill");
       for (const { agent } of changed) {
         const result = batchResults.get(agent)
           ?? { ok: false, status: "write_failed" as const, error: "agent model batch returned no result" };
@@ -562,4 +417,27 @@ export function createAgentModelReconciler(deps: AgentModelsDeps) {
   }
 
   return { reconcileAll, applyAgent, suggest, suggestExplicit };
+}
+
+export const HOURLY_FILL_INTERVAL_MS = 3_600_000;
+
+/**
+ * Hourly fill for missing chains only. Never touches non-empty chains;
+ * in-session failures are the B1 plugin's job, not this timer's.
+ */
+export function startHourlyAgentModelFill(
+  intervalMs: number = HOURLY_FILL_INTERVAL_MS,
+  deps: AgentModelsDeps = REAL_DEPS,
+): { readonly stop: () => void } {
+  let timer: ReturnType<typeof setInterval> | null = null;
+  const tick = (): void => {
+    void createAgentModelReconciler(deps).reconcileAll().catch((error: unknown) => {
+      // eslint-disable-next-line no-console
+      console.error(`[agent-models] hourly fill failed: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  };
+  timer = setInterval(tick, intervalMs);
+  const maybeUnref = timer as unknown as { unref?: () => void };
+  if (typeof maybeUnref.unref === "function") maybeUnref.unref();
+  return { stop: () => { if (timer !== null) { clearInterval(timer); timer = null; } } };
 }

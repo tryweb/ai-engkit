@@ -366,6 +366,10 @@ RUN chown -R ${USERNAME}:${USERNAME} /opt/opencode/baked-skills
 # so the COPY'd build dir must be removed as root and the output re-chowned.
 COPY src/v2-plugins/b1-routing /opt/opencode/v2-plugins-build/src/b1-routing
 COPY src/v2-plugins/m3-enforcer /opt/opencode/v2-plugins-build/src/m3-enforcer
+# b1-routing imports the shared spend ledger from src/admin/lib (same relative
+# shape as the repo: build/src/b1-routing/../../admin == build/admin); it is
+# bundled inline, no runtime dependency remains.
+COPY src/admin/lib/spend-ledger.ts /opt/opencode/v2-plugins-build/admin/lib/spend-ledger.ts
 RUN set -eu; \
     rm -rf /opt/opencode/v2-plugins-build/src/*/dist && \
     mkdir -p /opt/opencode/v2-plugins && \
