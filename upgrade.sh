@@ -640,6 +640,19 @@ overlay_switch_base() {
 # ──────────────────────────────────────────────────────────
 # Prepare host volumes for admin container
 # ──────────────────────────────────────────────────────────
+# Docker auto-creates a missing file-level bind source as an empty
+# directory, which breaks ai-admin (EISDIR). Fail early with a clear
+# remediation instead of dying cryptically at the first write.
+# Mirrors install-v2.sh verify_bind_sources.
+verify_upgrade_bind_sources() {
+    local f
+    for f in ./admin-data/upgrade-base.yml; do
+        if [ -d "$f" ]; then
+            fail "$f is a DIRECTORY, not a file (a previous run let Docker auto-create it from a missing bind source). Remove it and re-run: rm -rf '$f'"
+        fi
+    done
+}
+
 prepare_volumes() {
     header "7. Preparing Volume Directories"
 
@@ -1382,6 +1395,7 @@ main() {
 
     check_system
     check_docker
+    verify_upgrade_bind_sources
 
     if [ "$OVERLAY_ACTIVE" = "1" ]; then
         overlay_resolve_host_path
