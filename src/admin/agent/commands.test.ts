@@ -1503,10 +1503,11 @@ describe("session idle probe script", () => {
   });
 
   test("preserves the exit-code contract (0 idle, 1 busy, 2 unavailable)", async () => {
-    expect(OPENCODE_SESSION_PROBE_SCRIPT).toContain("[ -n \"$PORT\" ] || exit 0");
-    expect(OPENCODE_SESSION_PROBE_SCRIPT).toContain("[ \"$BUSYCOUNT\" = \"0\" ] || exit 1");
     expect(OPENCODE_SESSION_PROBE_SCRIPT).toContain("exit 0");
+    expect(OPENCODE_SESSION_PROBE_SCRIPT).toContain("[ \"$BUSYCOUNT\" = \"0\" ] || exit 1");
     expect(OPENCODE_SESSION_PROBE_SCRIPT).toContain("exit 2");
+    // No candidates at all still means idle.
+    expect(OPENCODE_SESSION_PROBE_SCRIPT).toContain("CANDIDATES");
   });
 });
 

@@ -580,15 +580,20 @@ async function readProjectOverviews(): Promise<ProjectReadResult> {
  * page, and /api/session/status does not exist, so neither is a reliable
  * busy signal there.
  *
+ * Candidate ports come from the managed-opencode registry file plus the
+ * live `opencode serve` process list, tried in turn: the registry file can
+ * go stale across restarts (it keeps the previous boot's port), so a dead
+ * JSON port falls through to the pgrep result instead of failing closed.
+ *
  * A wrong or stale password fails closed (HTTP 401 trips curl -f), as does
  * any response that is not the expected shape.
  */
 export const OPENCODE_SESSION_PROBE_SCRIPT = `
-PORT=$(cat "$HOME/.config/openchamber/managed-opencode/"*.json 2>/dev/null | grep -o '"port"[[:space:]]*:[[:space:]]*[0-9]*' | tail -1 | grep -o '[0-9]*$')
-if [ -z "$PORT" ]; then
-  PORT=$(pgrep -af 'opencode serve' 2>/dev/null | grep -o '\-\-port[[:space:]][0-9]*' | tail -1 | awk '{print $2}')
+CANDIDATES="$(cat "$HOME/.config/openchamber/managed-opencode/"*.json 2>/dev/null | grep -o '"port"[[:space:]]*:[[:space:]]*[0-9]*' | tail -1 | grep -o '[0-9]*$')"
+CANDIDATES="$CANDIDATES $(pgrep -af 'opencode serve' 2>/dev/null | grep -o -e '--port[[:space:]][0-9]*' | tail -1 | awk '{print $2}')"
+if [ -z "$(printf '%s' "$CANDIDATES" | tr -d '[:space:]')" ]; then
+  exit 0
 fi
-[ -n "$PORT" ] || exit 0
 # No managed server and no serve process: same pid namespace and HOME were
 # searched, so no session can be running. (A server started later is covered
 # by waitForIdleSessions re-probing every interval.)
@@ -607,29 +612,44 @@ api_get() {
     curl -fsS -m 5 "http://127.0.0.1:\${PORT}$1" 2>/dev/null
   fi
 }
-# v2 API first: only executing sessions are listed, so an empty data object
-# means idle. An HTTP failure (e.g. 404 on v1 servers) falls through to the
-# v1 branch; a 200 response with the wrong shape fails closed.
-V2ACTIVE=$(api_get "/api/session/active") && {
-  BUSYCOUNT=$(printf '%s' "$V2ACTIVE" | jq -r 'if (.data | type) == "object" then (.data | length) else empty end' 2>/dev/null)
-  [ -n "$BUSYCOUNT" ] || exit 2
-  [ "$BUSYCOUNT" = "0" ] || exit 1
-  exit 0
-}
-# v1 API fallback: the /session/status map lists only busy/retry sessions.
-# Reject error envelopes (._tag) so a JSON error can never read as idle.
-oc_session_get() {
-  if [ -n "\${OPENCODE_SERVER_PASSWORD:-}" ]; then
-    curl -fsS -m 5 -u "opencode:\${OPENCODE_SERVER_PASSWORD}" "http://127.0.0.1:\${PORT}/session$1" 2>/dev/null
-  else
-    curl -fsS -m 5 "http://127.0.0.1:\${PORT}/session$1" 2>/dev/null
+# Try each candidate port in turn: the managed-opencode registry file can go
+# stale across restarts (it keeps the previous boot's port), so a dead JSON
+# port must fall through to the live pgrep result instead of failing closed.
+# Only a 200 response is trusted; every candidate failing means unavailable.
+TRIED=""
+for PORT in $CANDIDATES; do
+  [ -n "$PORT" ] || continue
+  case " $TRIED " in
+    *" $PORT "*) continue ;;
+  esac
+  TRIED="$TRIED $PORT"
+  # v2 API first: only executing sessions are listed, so an empty data object
+  # means idle. An HTTP failure (e.g. 404 on v1 servers, or a stale registry
+  # port) falls through to the v1 branch on the same port; a 200 response
+  # with the wrong shape fails closed.
+  if V2ACTIVE=$(api_get "/api/session/active"); then
+    BUSYCOUNT=$(printf '%s' "$V2ACTIVE" | jq -r 'if (.data | type) == "object" then (.data | length) else empty end' 2>/dev/null)
+    [ -n "$BUSYCOUNT" ] || exit 2
+    [ "$BUSYCOUNT" = "0" ] || exit 1
+    exit 0
   fi
-}
-STATUS=$(oc_session_get "/status") || exit 2
-BUSYCOUNT=$(echo "$STATUS" | jq -r 'if (type == "object" and ._tag == null) then ([to_entries[] | .value | select(.type == "busy" or .type == "retry")] | length) else empty end' 2>/dev/null) || exit 2
-[ -n "$BUSYCOUNT" ] || exit 2
-[ "$BUSYCOUNT" = "0" ] || exit 1
-exit 0
+  # v1 API fallback: the /session/status map lists only busy/retry sessions.
+  # Reject error envelopes (._tag) so a JSON error can never read as idle.
+  oc_session_get() {
+    if [ -n "\${OPENCODE_SERVER_PASSWORD:-}" ]; then
+      curl -fsS -m 5 -u "opencode:\${OPENCODE_SERVER_PASSWORD}" "http://127.0.0.1:\${PORT}/session$1" 2>/dev/null
+    else
+      curl -fsS -m 5 "http://127.0.0.1:\${PORT}/session$1" 2>/dev/null
+    fi
+  }
+  if STATUS=$(oc_session_get "/status"); then
+    BUSYCOUNT=$(echo "$STATUS" | jq -r 'if (type == "object" and ._tag == null) then ([to_entries[] | .value | select(.type == "busy" or .type == "retry")] | length) else empty end' 2>/dev/null) || exit 2
+    [ -n "$BUSYCOUNT" ] || exit 2
+    [ "$BUSYCOUNT" = "0" ] || exit 1
+    exit 0
+  fi
+done
+exit 2
 `;
 
 export async function probeIdleViaOpenCodeServer(): Promise<boolean | null> {
