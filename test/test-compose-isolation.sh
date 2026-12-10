@@ -30,29 +30,18 @@ fi
 # container when dev is stopped; every service-label fallback must also
 # filter on 'label=com.docker.compose.project=dev'.
 if rg -n 'label=com\.docker\.compose\.service=' \
-  test/run-tests.sh test/test-admin.sh test/test-admin-ui.sh test/test-full.sh \
-  test/test-memory-e2e.sh test/test-agent-model-e2e.sh test/leanctx-reliability-gate.sh \
+  test/run-tests.sh test/test-full.sh test/leanctx-reliability-gate.sh \
   | rg -v 'label=com\.docker\.compose\.project=dev'; then
   fail "a service-label fallback omits 'label=com.docker.compose.project=dev'"
 fi
 
-# 'docker port' against a hardcoded admin container name bypasses label
-# resolution and breaks when container_name is overridden.
-if rg -n -F 'docker port "ai-engkit-admin-dev"' test/test-admin.sh test/test-admin-ui.sh; then
-  fail "a hardcoded admin container 'docker port' call remains (resolve via project=dev + service=ai-admin labels)"
-fi
-
-# '|| echo' after a 'docker port ... | head ... | sed' pipeline only fires
-# when the pipeline exits non-zero; empty output still builds a malformed
-# 'http://<gateway>:' URL. Require an explicit empty-port fallback instead.
-if rg -n -F "sed 's/.*://' || echo" test/test-admin.sh test/test-admin-ui.sh; then
-  fail "a malformed published-port fallback remains (use 'PUBLISHED_PORT=\"\${PUBLISHED_PORT:-\$ADMIN_PORT}\"')"
-fi
-
-# Production identifiers must never appear in dev test scripts.
-if rg -n 'ai-engkit_default' test/test-admin.sh test/test-admin-ui.sh; then
-  fail "an admin test hardcodes the production network name"
-fi
+# NOTE (2026-12-10): the V1 admin test scripts that the docker-port,
+# published-port-fallback, and production-network guards policed
+# (test-admin.sh, test-admin-ui.sh, test-memory-e2e.sh, test-agent-model-e2e.sh)
+# were deleted as unreferenced V1 remnants. The guards were removed with them;
+# do not reintroduce hardcoded container names, gateway URL building, or
+# production network names in test scripts (see test-v2.sh cell1 + the v2
+# admin integration script for the current gateway/base-URL pattern).
 
 # --- V2 line isolation (prod: docker-compose.v2.yml, dev: docker-compose.v2.dev.yml) ---
 # DECISIONS D2: the v2 line must share no mutable state between its own prod
