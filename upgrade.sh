@@ -138,9 +138,9 @@ db_snapshot_to() {
     docker volume inspect "$vol" >/dev/null 2>&1 || return 1
     docker volume create "$scratch" >/dev/null 2>&1 || return 1
     if docker run --rm -v "${vol}:/s:ro" -v "${scratch}:/d" alpine sh -c "cp /s/opencode.db /d/opencode.db && cp /s/opencode.db-wal /d/opencode.db-wal 2>/dev/null; cp /s/opencode.db-shm /d/opencode.db-shm 2>/dev/null; true" >/dev/null 2>&1 \
-        && docker run --rm --user 0:0 --entrypoint sqlite3 -v "${scratch}:/d" -v "$(dirname "$dest"):/o" "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" /d/opencode.db ".backup '/o/${db_tmp}'" >/dev/null 2>&1 \
+        && docker run --rm --user "$(id -u):$(id -g)" --entrypoint sqlite3 -v "${scratch}:/d" -v "$(cd "$(dirname "$dest")" && pwd):/o" "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" /d/opencode.db ".backup '/o/${db_tmp}'" >/dev/null 2>&1 \
         && [ -s "$(dirname "$dest")/${db_tmp}" ] \
-        && mv "$(dirname "$dest")/${db_tmp}" "$dest"; then
+        && cp "$(dirname "$dest")/${db_tmp}" "$dest" && rm -f "$(dirname "$dest")/${db_tmp}"; then
         chmod 600 "$dest"
         docker volume rm "$scratch" >/dev/null 2>&1 || true
         return 0
@@ -1152,7 +1152,7 @@ v2_prepare_files() {
                     || rm -f ./admin-data-v2/host-maintenance-policy.json.tmp
             fi
         else
-            if docker run --rm --user 0:0 -v "$(pwd)/admin-data-v2:/d" --entrypoint python3 "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" -c "
+            if docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd)/admin-data-v2:/d" --entrypoint python3 "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" -c "
 import json
 p = '/d/host-maintenance-policy.json'
 d = json.load(open(p))
@@ -1342,7 +1342,7 @@ for _p, _pd in provs.items():
         _note = str(_k.get('note') or '').replace('"', '')
         sys.stdout.write(_p + '\x1f' + str(_k.get('id', '')) + '\x1f' + _note + '\x1f' + _is + '\x1f' + _v + '\n')
 PYEOF
-    spec=$(MIG_REG="$(basename "$reg_tmp")" MIG_AUTH="$(basename "$auth_tmp")" MIG_STORE="$(basename "$store_tmp")" docker run --rm --user 0:0 -e MIG_REG -e MIG_AUTH -e MIG_STORE -v "$(dirname "$py_tmp"):/t:ro" -v "$(dirname "$reg_tmp"):/r:ro" -v "$(dirname "$auth_tmp"):/a:ro" -v "$(dirname "$store_tmp"):/s:ro" --entrypoint python3 "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" /t/"$(basename "$py_tmp")" 2>/dev/null || true)
+    spec=$(MIG_REG="$(basename "$reg_tmp")" MIG_AUTH="$(basename "$auth_tmp")" MIG_STORE="$(basename "$store_tmp")" docker run --rm --user "$(id -u):$(id -g)" -e MIG_REG -e MIG_AUTH -e MIG_STORE -v "$(dirname "$py_tmp"):/t:ro" -v "$(dirname "$reg_tmp"):/r:ro" -v "$(dirname "$auth_tmp"):/a:ro" -v "$(dirname "$store_tmp"):/s:ro" --entrypoint python3 "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" /t/"$(basename "$py_tmp")" 2>/dev/null || true)
     rm -f "$py_tmp"
     if [ -z "$spec" ]; then
         info "No new V1 registry API keys to connect (store already holds them)"
@@ -1375,7 +1375,7 @@ PYEOF
     local fix_tmp repair_ids rid
     fix_tmp="$(mktemp)"
     if docker exec --user 1000:1000 "$v2dev" opencode api credential.list > "$fix_tmp" 2>/dev/null; then
-        repair_ids=$(docker run --rm --user 0:0 -v "$(dirname "$fix_tmp"):/s:ro" -v "$(dirname "$auth_tmp"):/a:ro" --entrypoint python3 "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" -c "
+        repair_ids=$(docker run --rm --user "$(id -u):$(id -g)" -v "$(dirname "$fix_tmp"):/s:ro" -v "$(dirname "$auth_tmp"):/a:ro" --entrypoint python3 "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" -c "
 import json
 try:
     store = json.load(open('/s/${fix_tmp##*/}'))
@@ -1505,7 +1505,7 @@ main() {
             local backup_dir
             backup_dir=$(backup_files | tail -1)
             info "Pre-stop backup: $backup_dir"
-            export V1_DB_BACKUP="${backup_dir}/opencode.db"
+            export V1_DB_BACKUP="$PWD/${backup_dir}/opencode.db"
             docker compose stop ai-dev ai-admin 2>/dev/null || docker compose stop 2>/dev/null || true
             check_v2_target
             v2_switch
