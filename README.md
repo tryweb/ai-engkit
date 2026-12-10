@@ -145,6 +145,13 @@ host script only; the Admin UI never performs or gates the switch.
    docker compose --env-file .env.v2 -f docker-compose.v2.yml -p v2 down
    docker compose up -d
    ```
+   > **Warning — OAuth providers need re-authentication.** API-key providers
+>   recorded in `admin-data/provider-keys.json` are reconnected into the V2
+>   credential store automatically, but **providers connected via OAuth (e.g.
+>   an OAuth `openai` entry in `auth.json`) cannot migrate non-interactively**.
+>   After the switch, open Admin → Providers and reconnect each OAuth provider
+>   manually; key-based providers should already be listed with the previously
+>   active key still active.
 5. **Promote clients.** Point bookmarks, reverse proxies, and firewall rules at
    the V2 ports (skip when `--reuse-ports` kept 8000/8080).
 
