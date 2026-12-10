@@ -1436,6 +1436,23 @@ v2_switch() {
     header "V1→V2: Stopping V1 Stack"
     docker compose stop ai-dev ai-admin 2>/dev/null || docker compose stop 2>/dev/null || true
     ok "V1 stack stopped (volumes intact; restart with 'docker compose up -d')"
+    v2_fetch_cli
+}
+
+# After a successful V1→V2 switch the install dir hosts both lines:
+# upgrade.sh (V1 maintenance/rollback) + upgrade-v2.sh (V2 daily upgrades).
+# Fetch upgrade-v2.sh alongside instead of overwriting upgrade.sh, so the
+# V1 rollback path stays intact and self_update (main) cannot clobber it.
+v2_fetch_cli() {
+    if download "${V2_LINE_URL}/upgrade-v2.sh" "upgrade-v2.sh.new" 2>/dev/null \
+        && [ -s "upgrade-v2.sh.new" ]; then
+        mv "upgrade-v2.sh.new" "upgrade-v2.sh"
+        chmod +x "upgrade-v2.sh"
+        ok "upgrade-v2.sh ready — future V2 upgrades: ./upgrade-v2.sh (or Admin UI → Upgrade)"
+    else
+        rm -f "upgrade-v2.sh.new"
+        warn "Could not fetch upgrade-v2.sh from ${V2_LINE_URL}; download it manually before the next V2 upgrade"
+    fi
 }
 
 # ──────────────────────────────────────────────────────────
@@ -1493,13 +1510,21 @@ main() {
             check_v2_target
             v2_switch
             ok "V1→V2 switch complete on V1 ports (8000/8080); V1 backup retained for rollback reference"
+            info "Next V2 upgrades: ./upgrade-v2.sh  (or Admin UI → Upgrade). upgrade.sh stays for V1 maintenance/rollback."
             return 0
         fi
         check_v2_readiness
         backup_files
         v2_switch
         ok "V1→V2 switch complete; V1 backup retained for rollback reference"
+        info "Next V2 upgrades: ./upgrade-v2.sh  (or Admin UI → Upgrade). upgrade.sh stays for V1 maintenance/rollback."
         return 0
+    fi
+
+    # Migrated dir hosts both lines: plain ./upgrade.sh means the V1 flow,
+    # which is wrong once the V2 stack is live. Divert instead of upgrading V1.
+    if [ -f "docker-compose.v2.yml" ] && [ -f ".env.v2" ]; then
+        fail "V2 installation detected (docker-compose.v2.yml + .env.v2). Run ./upgrade-v2.sh (or Admin UI → Upgrade) instead — upgrade.sh stays for V1 maintenance/rollback only."
     fi
 
     # Self-update before any operations (skipped when piped to shell)
