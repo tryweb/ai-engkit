@@ -130,6 +130,20 @@ else
   fail "ci-workflow-tracks-BUN_VERSION (BUN_VERSION not found in $WORKFLOW)"
 fi
 
+echo "== GIT_GRAPH_VERSION contract (checker only; workflow intentionally out of scope) =="
+
+if grep -q 'GIT_GRAPH_VERSION.*MltStephane/openchamber-git-graph' "$CHECKER"; then
+  pass "checker-looks-up-GIT_GRAPH_VERSION"
+else
+  fail "checker-looks-up-GIT_GRAPH_VERSION (lookup arm missing in $CHECKER)"
+fi
+
+if grep -q 'get_github_tag_latest' "$CHECKER"; then
+  pass "checker-has-tag-fallback-lookup"
+else
+  fail "checker-has-tag-fallback-lookup (get_github_tag_latest missing in $CHECKER)"
+fi
+
 # Count pinned case arms of the form:  NAME_VERSION)   source='...'
 # Count pinned case arms. The char class includes "|" so the combined
 # OpenCode arm introduced by the V2 cross-major switch

@@ -45,6 +45,10 @@
 #   PLAYWRIGHT_VERSION     → npm:playwright
 #   PLAYWRIGHT_MCP_VERSION → npm:@playwright/mcp
 #   GLAB_VERSION           → gitlab:gitlab-org/cli
+#   GIT_GRAPH_VERSION      → github:MltStephane/openchamber-git-graph (tag-only:
+#                            release view with tag fallback; Dockerfile pins the
+#                            v-prefixed tag for `git clone --branch`, the checker
+#                            compares with the v stripped)
 #
 # Note: set -u only (no -e). Individual lookup failures must not abort the run;
 # each missing value is reported as "check_failed" and the script continues.
@@ -118,6 +122,22 @@ get_github_latest() {
     fi
     local tag
     tag=$(gh release view --repo "$repo" --json tagName --jq '.tagName' 2>/dev/null | head -1) || true
+    [[ -z "$tag" ]] && { echo "unknown"; return 0; }
+    strip_tag "$tag"
+}
+
+# Tag-only repos (no GitHub Releases, e.g. MltStephane/openchamber-git-graph):
+# release view first, fall back to the newest tag.
+get_github_tag_latest() {
+    local repo="$1"
+    if ! command -v gh >/dev/null 2>&1 || ! gh auth status >/dev/null 2>&1; then
+        echo "unknown"; return 0
+    fi
+    local tag
+    tag=$(gh release view --repo "$repo" --json tagName --jq '.tagName' 2>/dev/null | head -1) || true
+    if [[ -z "$tag" ]]; then
+        tag=$(gh api "repos/${repo}/tags" --jq '.[0].name' 2>/dev/null | head -1) || true
+    fi
     [[ -z "$tag" ]] && { echo "unknown"; return 0; }
     strip_tag "$tag"
 }
@@ -243,6 +263,7 @@ lookup() {
         PLAYWRIGHT_MCP_VERSION) get_npm_latest "@playwright/mcp" ;;
         GLAB_VERSION)           get_gitlab_latest "gitlab-org/cli" ;;
         LEANCTX_VERSION)        get_github_latest "yvgude/lean-ctx" ;;
+        GIT_GRAPH_VERSION)       get_github_tag_latest "MltStephane/openchamber-git-graph" ;;
         OPENSPEC_VERSION)        get_npm_latest "@fission-ai/openspec" ;;
         CODEGRAPH_VERSION)       get_npm_latest "@colbymchenry/codegraph" ;;
         *)                      echo "unknown" ;;
@@ -264,6 +285,7 @@ source_label() {
         PLAYWRIGHT_MCP_VERSION) echo "npm:@playwright/mcp" ;;
         GLAB_VERSION)           echo "gitlab:gitlab-org/cli" ;;
         LEANCTX_VERSION)        echo "github:yvgude/lean-ctx" ;;
+        GIT_GRAPH_VERSION)       echo "github:MltStephane/openchamber-git-graph" ;;
         OPENSPEC_VERSION)        echo "npm:@fission-ai/openspec" ;;
         CODEGRAPH_VERSION)       echo "npm:@colbymchenry/codegraph" ;;
         *)                      echo "?" ;;
@@ -316,7 +338,7 @@ collect_rows() {
 
     while IFS=$'\t' read -r name pinned; do
         case "$name" in
-            DOCKER_VERSION|COMPOSE_VERSION|BUILDX_VERSION|GH_VERSION|MARKSMAN_VERSION|OPENCODE_VERSION|OPENCODE_CLI_VERSION|OPENCHAMBER_VERSION|BUN_VERSION|PLAYWRIGHT_VERSION|PLAYWRIGHT_MCP_VERSION|GLAB_VERSION|LEANCTX_VERSION|OPENSPEC_VERSION|CODEGRAPH_VERSION) ;;
+            DOCKER_VERSION|COMPOSE_VERSION|BUILDX_VERSION|GH_VERSION|MARKSMAN_VERSION|OPENCODE_VERSION|OPENCODE_CLI_VERSION|OPENCHAMBER_VERSION|BUN_VERSION|PLAYWRIGHT_VERSION|PLAYWRIGHT_MCP_VERSION|GLAB_VERSION|LEANCTX_VERSION|OPENSPEC_VERSION|CODEGRAPH_VERSION|GIT_GRAPH_VERSION) ;;
             *) continue ;;
         esac
         # Superseded legacy row: only the effective OpenCode pin is reported.
@@ -332,6 +354,11 @@ collect_rows() {
             esac
         fi
         [[ -z "${pinned:-}" ]] && continue
+        # GIT_GRAPH_VERSION pins the git tag verbatim (v-prefixed, e.g. v1.2.0)
+        # because `git clone --branch` needs it; upstream lookups strip the v.
+        # Compare on the stripped form so v1.2.0 vs 1.2.0 reports current.
+        local pinned_cmp="$pinned"
+        [[ "$name" == "GIT_GRAPH_VERSION" ]] && pinned_cmp="${pinned#v}"
         local latest source status partner_cand
         case "$name" in
             OPENCODE_VERSION|OPENCODE_CLI_VERSION) latest="$op_latest"; source="npm:$(cli_package_for_row "$name")" ;;
@@ -343,12 +370,12 @@ collect_rows() {
         [[ "$name" == "OPENCHAMBER_VERSION" ]] && partner_cand="$op_cand"
         if [[ "$latest" == "unknown" ]]; then
             status="check_failed"
-        elif [[ "$pinned" == "$latest" ]]; then
+        elif [[ "$pinned_cmp" == "$latest" ]]; then
             status="current"
         elif [[ "$name" == "BUN_VERSION" ]]; then
             # Derived pin: exact match required — behind OR ahead is outdated.
             status="outdated"
-        elif version_gt "$pinned" "$latest"; then
+        elif version_gt "$pinned_cmp" "$latest"; then
             if [[ -n "$partner_cand" ]] && pairing_blocked "$latest" "$pinned" "$partner_cand"; then
                 status="blocked"
             else
