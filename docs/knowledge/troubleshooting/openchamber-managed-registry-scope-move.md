@@ -108,3 +108,31 @@ emits a `[agent-models] WARNING` line for `not_in_catalog` /
 `provider_not_connected` / `no_usable_model` so the next retired model
 (e.g. `opencode/beam-free`, replaced by policy with `opencode/tinsel-alpha-free`
 on 2026-12-06) surfaces in startup logs instead of silently breaking a subagent.
+
+## Follow-up 2026-12-12: `tinsel-alpha-free` retired, gate failed on the persisted pin
+
+The next rotation arrived: `opencode/tinsel-alpha-free` disappeared from the
+live catalog, so `test/test-v2-admin-integration.sh` failed with
+`multimodal-looker: opencode/tinsel-alpha-free not in live catalog` while
+`catalogAvailable` stayed true (41 models). This is upstream model data, not a
+pinning regression — `OPENCODE_CLI_VERSION` was unchanged.
+
+Repair path (dev volume only; no repo change):
+
+1. `POST /api/agent-models` suggestions return no `multimodal-looker` entry
+   while the catalog reports `incomplete_metadata`, so the policy cannot pick a
+   vision model automatically.
+2. Read capabilities from the managed server before choosing:
+   `GET /api/model` (with `location[directory]`) and check
+   `capabilities.input` includes `image`. `opencode-go/gpt-6-luna` qualifies.
+3. `PUT /api/agent-models/multimodal-looker` with
+   `{"chain":[{"model":"opencode-go/gpt-6-luna"}]}`. The write lands in
+   `~/.config/opencode/opencode.json` + `routing.json` even when the response is
+   `status: unverified` — the readiness probe races the managed-server restart
+   and can report `provider opencode-go is not connected` transiently; re-read
+   `/api/agent-models` and confirm `resolved.modelID` before retrying.
+4. Re-run the gate; all Admin live checks pass.
+
+Note: the `openai` provider is not connected on the V2 dev stack — the registry
+exposes only `opencode` and `opencode-go`, so `openai/gpt-6-luna` must be
+expressed as `opencode-go/gpt-6-luna` here.
