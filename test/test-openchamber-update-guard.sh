@@ -72,6 +72,7 @@ assert patcher['patches_for_version']('2.7.1') is patcher['PATCHES_V2']
 assert patcher['patches_for_version']('2.8.0') is patcher['PATCHES_V2_8_0']
 assert patcher['patches_for_version']('2.8.1') is patcher['PATCHES_V2_8_0']
 assert patcher['patches_for_version']('2.8.2') is patcher['PATCHES_V2_8_0']
+assert patcher['patches_for_version']('2.10.0') is patcher['PATCHES_V2_8_0']
 try:
     patcher['patches_for_version']('9.9.9')
 except patcher['PatchError']:

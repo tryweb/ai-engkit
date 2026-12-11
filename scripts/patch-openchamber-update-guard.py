@@ -475,6 +475,15 @@ VERSION_PATCHES: dict[str, tuple[Patch, ...]] = {
     # 2.9.0 (no new update/upgrade endpoints); CLI still funnels through the
     # guarded executeUpdate.
     "2.9.1": PATCHES_V2_8_0,
+    # 2.10.0 keeps the v2.8 source shape: all three anchors unique, all
+    # classify as apply, and the patched files parse with bun (verified against
+    # the published @openchamber/web@2.10.0 tarball, sha256
+    # 9731fb236941c0adc36625ea812e762b261fe950caa88e43fb8607529233f5f2,
+    # with the module's own check_version/classify: a second patcher run
+    # classifies every file as already). Route sets identical to 2.9.1
+    # (/api/openchamber/update-check, update-install, /api/opencode/upgrade,
+    # upgrade-status); CLI still funnels through the guarded executeUpdate.
+    "2.10.0": PATCHES_V2_8_0,
 }
 
 
