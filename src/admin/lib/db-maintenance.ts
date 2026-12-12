@@ -354,11 +354,11 @@ export async function defaultCreateBackup(
     const msg = error instanceof Error ? error.message : String(error);
     return { stdout: "", stderr: `Cannot determine data volume for backup: ${msg}`, exitCode: 1 };
   }
+  const file = dbPath.split("/").pop() || "opencode.db";
   const result = await (overrides.dockerCommandFn ?? dockerCommand)(
-    `run --rm -v ${volume}:/src:ro -v ${shellQuote(`${hostBackupPath}:/dst`)} alpine sh -c 'cat /src/opencode.db | gzip -6 > /dst/opencode.db.gz'`,
+    `run --rm -v ${volume}:/src:ro -v ${shellQuote(`${hostBackupPath}:/dst`)} alpine sh -c 'apk add --no-cache sqlite > /dev/null 2>&1 && sqlite3 /src/${file} ".backup /tmp/opencode.db" && gzip -6 -c /tmp/opencode.db > /dst/opencode.db.gz'`,
     120_000,
   );
-  void dbPath;
   return result;
 }
 
@@ -375,7 +375,7 @@ export async function defaultVerifyBackup(
     };
   }
   const result = await (overrides.dockerCommandFn ?? dockerCommand)(
-    `run --rm -v ${shellQuote(`${hostBackupPath}:/d:ro`)} alpine sh -c 'SIZE=$(stat -c %s /d/opencode.db.gz 2>/dev/null || echo 0); if [ "$SIZE" -le 1024 ]; then echo "backup file missing or suspiciously small (\${SIZE} bytes)"; exit 1; fi; gzip -t /d/opencode.db.gz'`,
+    `run --rm -v ${shellQuote(`${hostBackupPath}:/d:ro`)} alpine sh -c 'SIZE=$(stat -c %s /d/opencode.db.gz 2>/dev/null || echo 0); if [ "$SIZE" -le 1024 ]; then echo "backup file missing or suspiciously small (\${SIZE} bytes)"; exit 1; fi; gzip -t /d/opencode.db.gz && apk add --no-cache sqlite > /dev/null 2>&1 && gzip -dc /d/opencode.db.gz > /tmp/verify.db && sqlite3 /tmp/verify.db "PRAGMA quick_check;" | grep -qi "^ok" || { echo "backup integrity check (quick_check) failed"; exit 1; }'`,
     60_000,
   );
   return result;

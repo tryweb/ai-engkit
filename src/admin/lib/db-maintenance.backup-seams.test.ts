@@ -69,6 +69,9 @@ describe("blocker: backup path persistent and DooD-safe", () => {
     expect(result.exitCode).toBe(0);
     expect(command).toContain("'/host/backups/db-maintenance/maintenance-1:/dst'");
     expect(command).not.toContain(`${BACKUP_CONTAINER_ROOT}/db-maintenance/maintenance-1:/dst`);
+    // WAL-safe: must use sqlite3 .backup (merges WAL), never raw cat of the main file
+    expect(command).toContain(".backup");
+    expect(command).not.toContain("cat /src/opencode.db");
   });
 
   test("defaultVerifyBackup passes the host path to the Docker daemon", async () => {
@@ -86,6 +89,8 @@ describe("blocker: backup path persistent and DooD-safe", () => {
     expect(result.exitCode).toBe(0);
     expect(command).toContain("'/host/backups/db-maintenance/maintenance-1:/d:ro'");
     expect(command).not.toContain(`${BACKUP_CONTAINER_ROOT}/db-maintenance/maintenance-1:/d:ro`);
+    // Verify must decompress and run quick_check, not just gzip -t
+    expect(command).toContain("quick_check");
   });
 
   test("runMaintenance fail-closed when host backup path unavailable", async () => {
@@ -144,7 +149,7 @@ describe("blocker: backup path persistent and DooD-safe", () => {
     expect(quoted).toBe(`'${hostPathWithSpace}:/dst'`);
     expect(quoted.includes(" ")).toBe(true);
     // Ensure the docker subcommand would contain the quoted host path
-    const fakeSubcommand = `run --rm -v ${quoted} alpine sh -c 'cat /src/opencode.db | gzip -6 > /dst/opencode.db.gz'`;
+    const fakeSubcommand = `run --rm -v ${quoted} alpine sh -c 'apk add --no-cache sqlite && sqlite3 /src/opencode.db ".backup /tmp/opencode.db" > /dst/opencode.db.gz'`;
     expect(fakeSubcommand).toContain(`'${hostPathWithSpace}:/dst'`);
     void fakeDockerCommand;
     void capturedSubcommand;
