@@ -126,6 +126,8 @@ operations remain available via terminal and the built-in Git panel.
 - `THIRD-PARTY-NOTICES.md` (MIT attribution row)
 - `docs/knowledge/tooling/v2-plugin-bake.md` (contrast: first-party baked
   bundles vs third-party UI extensions)
+- `docs/knowledge/architecture/openchamber-git-graph-removal-rationale.md`
+  (why upstream removed the built-in graph in 2.8.1 and the decision trail)
 - Upstream: `https://github.com/MltStephane/openchamber-git-graph`
 - Upstream tracking: `https://github.com/openchamber/openchamber/issues/7763`
   (Backlog), `.../issues/7138` (open)
