@@ -270,6 +270,7 @@ export function buildVersionCategories(): Record<string, Record<string, string>>
       "glab": "glab --version 2>/dev/null | cut -d' ' -f2 || echo 'unavailable'",
       "Git": "git --version 2>/dev/null | cut -d' ' -f3 || echo 'unavailable'",
       "Playwright": "playwright --version 2>/dev/null | sed 's/^Version //' || echo 'unavailable'",
+      "Chromium": "chrome=$(find /ms-playwright -type f -name chrome -path '*/chrome-linux64/*' -print -quit 2>/dev/null); if [ -n \"$chrome\" ]; then \"$chrome\" --version 2>/dev/null || echo 'unavailable'; else echo 'unavailable'; fi",
       "marksman": "marksman --version 2>/dev/null || echo 'unavailable'",
       "codegraph": "codegraph --version 2>/dev/null || echo 'unavailable'",
       "openspec": "openspec --version 2>/dev/null || echo 'unavailable'",

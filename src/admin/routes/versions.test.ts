@@ -39,6 +39,8 @@ test("omits the removed oh-my-openagent row and reports baked extensions", () =>
   expect(v2["plugin"]).toBeUndefined();
   expect(v2["skills"]["superpowers"]).toContain("baked-plugins/superpowers");
   expect(v2["extensions"]["git-graph"]).toContain("openchamber/extensions/git-graph");
+  expect(v2["cli"]["Chromium"]).toContain("find /ms-playwright");
+  expect(v2["cli"]["Chromium"]).toContain("--version");
 });
 
 test("probes never resolve npm latest (no unpinned bunx)", () => {
