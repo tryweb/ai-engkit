@@ -1,6 +1,26 @@
 ## [Unreleased]
 
 
+## [2.1.1] - 2026-12-12
+
+### Added
+- `check-versions.sh` tracks `GIT_GRAPH_VERSION` (GitHub tag lookup with tag fallback, v-prefix aware).
+
+### Changed
+- Upgrade Docker Engine from 29.10.1 to 29.10.2.
+- Upgrade OpenChamber from 2.9.1 to 2.10.0 (update-guard whitelist extended
+  to 2.10.0, all three anchors verified unique on the published tarball).
+- Upgrade Playwright from 1.65.2 to 1.66.0.
+- Upgrade @playwright/mcp from 0.0.86 to 0.0.87.
+- Upgrade GitHub CLI from 2.106.1 to 2.107.0.
+- Upgrade lean-ctx from 3.12.16 to 3.12.17.
+- Upgrade OpenSpec from 2.3.0 to 2.4.0.
+- Remove unreferenced V1 test scripts from the v2 branch.
+
+### Documentation
+- Record the retired `opencode/tinsel-alpha-free` pin and the Admin re-pin repair path.
+- Sync verify-agent-model-usability specs to V2 routing reality and archive.
+
 ## [2.1.0] - 2026-12-09
 
 ### Added
@@ -2807,7 +2827,7 @@
 
 ## Format
 
-[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.0.43...HEAD
+[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.1.1...HEAD
 [0.3.0]: https://github.com/tryweb/ai-engkit/releases/tag/v0.3.0
 [0.3.3]: https://github.com/tryweb/ai-engkit/compare/v0.3.0...v0.3.3
 [0.5.0]: https://github.com/tryweb/ai-engkit/compare/v0.3.3...v0.5.0
@@ -3029,4 +3049,5 @@
 [2.0.40]: https://github.com/tryweb/ai-engkit/compare/v2.0.39...v2.0.40
 [2.0.41]: https://github.com/tryweb/ai-engkit/compare/v2.0.40...v2.0.41
 [2.0.42]: https://github.com/tryweb/ai-engkit/compare/v2.0.41...v2.0.42
-[2.1.0]: https://github.com/tryweb/ai-engkit/compare/v2.0.43...v2.1.0
+[2.1.0]: https://github.com/tryweb/ai-engkit/compare/v2.0.42...v2.1.0
+[2.1.1]: https://github.com/tryweb/ai-engkit/compare/v2.1.0...v2.1.1
