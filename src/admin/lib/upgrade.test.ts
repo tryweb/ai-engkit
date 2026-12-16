@@ -11,6 +11,7 @@ import {
   pruneOldBackups,
   resolveBackupRetention,
   runUpgrade,
+  subscribe,
   type UpgradeDeps,
 } from "./upgrade";
 import type { ExecResult } from "./docker";
@@ -316,6 +317,25 @@ describe("runUpgrade pull failure", () => {
       expect(readFileSync(world.envFile, "utf-8")).toBe(world.originalEnvBytes);
       expect(readFileSync(world.composeFile, "utf-8")).toBe(world.originalComposeBytes);
     } finally {
+      world.cleanup();
+    }
+  });
+});
+
+describe("runUpgrade with a throwing subscriber", () => {
+  test("a throwing subscriber does not break the upgrade state machine", async () => {
+    const unsub = subscribe(() => {
+      throw new Error("Controller is already closed");
+    });
+    const world = makeWorld({ pullImage: async () => failResult("denied") });
+    try {
+      const result = await runUpgrade(world.deps);
+      expect(result).toBe(false);
+      expect(getState()).toBe("failed");
+      const failure = getEventLog().find((e) => e.status === "failure");
+      expect(failure?.step).toBe("digest_compare");
+    } finally {
+      unsub();
       world.cleanup();
     }
   });

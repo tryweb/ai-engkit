@@ -33,7 +33,15 @@ export function createUpgradeEventBridge({ subscribe, send }: UpgradeEventBridge
   }
 
   function onEvent(event: UpgradeEvent): void {
-    send(event);
+    try {
+      send(event);
+    } catch {
+      // The downstream sink (center connection / SSE controller) is gone.
+      // Drop the subscription instead of propagating into emit(), which
+      // would otherwise break the upgrade state machine.
+      detach();
+      return;
+    }
     if (event.step === "cleanup" && (event.status === "success" || event.status === "failure")) {
       detach();
     }

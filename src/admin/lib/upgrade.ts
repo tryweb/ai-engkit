@@ -168,8 +168,20 @@ function emit(step: UpgradeStep, status: StepStatus, message: string): void {
     timestamp: new Date().toISOString(),
   };
   eventLog.push(event);
-  for (const sub of logSubscribers) {
-    sub(event);
+  // Subscribers (SSE clients, center-agent bridge) must never be able to
+  // break the upgrade state machine: a throwing subscriber (e.g. a closed
+  // SSE controller or a dropped center connection) is dropped instead of
+  // propagating the error into runUpgrade().
+  const dead: ((event: UpgradeEvent) => void)[] = [];
+  for (const sub of [...logSubscribers]) {
+    try {
+      sub(event);
+    } catch {
+      dead.push(sub);
+    }
+  }
+  if (dead.length > 0) {
+    logSubscribers = logSubscribers.filter((s) => !dead.includes(s));
   }
 }
 
