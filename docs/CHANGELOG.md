@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+### Fixed
+- Center providers view no longer duplicates migrated keys: the auth-store mirror write is skipped when the v2 credential store already holds keys for the provider (previously every Center query re-added a file row that `--to-v2` migration had pruned, showing 7 rows for 6 keys)
+
 
 ## [2.1.1] - 2026-12-12
 
