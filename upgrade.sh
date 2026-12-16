@@ -1457,6 +1457,11 @@ if isinstance(reg, dict):
             if len(kept) != len(_pd['keys']):
                 _pd['keys'] = kept
                 changed = True
+            remaining = {k.get('id') for k in kept if isinstance(k, dict)}
+            if _pd.get('activeKeyId') not in remaining:
+                if _pd.get('activeKeyId') is not None:
+                    _pd['activeKeyId'] = None
+                    changed = True
 if changed:
     bak = d + '.v1-migrated.bak'
     if not os.path.exists(bak):
