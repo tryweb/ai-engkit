@@ -30,11 +30,19 @@ Fail the mirror closed in stages:
 2. v2.1.3 (released, deployed to all six hosts): store unreachable (`null`
    map) + docker-socket volume marker (`hasV2DataVolume`) → skip mirror.
    **This failed on the actual write path** (see below) and was superseded.
-3. Pending (written + tested locally, uncommitted at time of writing): store
-   unreachable **and** a v2 credential reader is wired → always skip. Rationale:
-   this codebase (v2 line) only ever runs on V2 stacks — v1 stacks run v1-line
-   images — so `null` here is always transient, never "true V1". No docker
-   dependency. Unit tests keep legacy behavior via the reader-omitted stub.
+3. v2.1.4 (released, deployed to all six hosts): null map → always skip
+   (the v2 line only ever runs on V2 stacks, so null is transient; the
+   docker-socket marker experiment was dropped). **Proved insufficient the
+   same day**: `.61` re-grew one row **2s after an ai-dev start** — the store
+   read had *succeeded* but returned *empty* data (server up, integrations
+   not loaded yet), so the map was empty-but-non-null and walked through
+   the gate.
+4. Follow-up fix (committed locally as "treat empty store as unreachable",
+   **not released** — hotfixed directly into `.61`/`.64` containers instead):
+   `storeUnusable = readerWired && (v2map === null || v2map.size === 0)`.
+   Empty store is treated exactly like unreachable store. Verified live:
+   `.61`/`.64` restarted through the exact +2s window, file stayed 0 for
+   3+ minutes with Center polling. Suite now 14 pass.
 
 ## Why It Works
 
@@ -76,9 +84,18 @@ Two stacked causes, both verified live:
   `.62` +38s; `.195` three rows +34s after start. Local repro of the gate
   logic returns 6-row union correctly, proving the code path — not the merge
   logic — was at fault.
+- v2.1.4 empty-map hole: `.61` `k-mxq287tr` created 11:41:30Z, ai-dev started
+  11:41:28Z (+2s). Both running containers verified to contain the v2.1.4
+  gate (`grep -c storeUnreachable` = 1, `storeUnusable` = 0) — the write went
+  through the empty-map branch, not stale code.
 - `docker exec ai-engkit-v2 id` → `uid=1000(devuser)`; `docker volume ls` as
   uid 1000 → `permission denied`; as root → lists `v2_opencode-data-v2`.
-- Provider-meta suite 13/13 + `tsc --noEmit` clean for the pending change.
+- Provider-meta suite 14/14 (incl. empty-map test) + `tsc --noEmit` clean.
+- Hotfix drill (`.61`, `.64`): `docker cp` the fixed `provider-meta.ts` into
+  **both** `ai-engkit-v2` and `ai-engkit-admin-v2` (both execute it), then
+  plain `docker compose restart` — **never `recreate`/`up -d --force-recreate`**,
+  which drops the container filesystem and loses the hotfix. Restart doubles
+  as the verification: 3+ min through the post-start window, file stayed 0.
 
 ## Related Files
 

@@ -46,7 +46,19 @@ Related display trap: the V1 union overlay (`collectProvidersMeta`) marks a stor
 
 Triage shortcut: compare three tails — file `activeKeyId`, store `active=true` id, `auth.json` `opencode-go.key` last 4 chars. If `auth.json` disagrees with the store flag, no amount of re-clicking active in the UI will move inference on the V2 path.
 
-Proposed structural fix (pending approval at time of writing, not yet implemented): after `credential.activate`, `finishKeySetActiveV2` should also write the activated credential's key value (available from `credential.list`, which returns plaintext values) via `applyKeyAndRestart`, mirroring the V1 path. Center needs no changes (dumb renderer).
+Implemented as `f323214` (shipped in v2.1.4, verified end-to-end on host .64):
+after `credential.activate`, `finishKeySetActiveV2` fetches the credential's
+key value via new `readV2CredentialKey` (`credential.list` carries plaintext
+values; the helper extracts only the one key and never logs raw output) and
+runs it through the existing `applyActiveKey` (auth.json write + provider
+cache clear) before the restart — V1-path parity. Failure handling: null
+value (OAuth-style creds with no key) skips the sync and keeps the old path;
+auth.json write failure rolls the store flag back to the previous active and
+reports failure, so display and inference never disagree silently. Unit tests
+cover all three branches (99 pass in `commands.test.ts`). Live proof: on .64,
+clicking `5. market@mail.everplast.net` in Center flipped the store flag AND
+`auth.json` (`…rYUg`) in one action; inference followed. Center needs no
+changes (dumb renderer).
 
 ## Side Effects / Tradeoffs
 
