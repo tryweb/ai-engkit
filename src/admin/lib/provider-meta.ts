@@ -201,19 +201,22 @@ export async function collectProvidersMeta(deps: ProvidersMetaDeps = REAL_META_D
   } catch {
     v2mapForMirror = null;
   }
-  // Fail-closed mirror gate for the null-store case: an unreachable store
-  // is always transient here — this codebase (v2 line) only ever runs on
-  // V2 stacks (v1 stacks run v1-line images), and every V2 stack has a
-  // store. Writing the auth-store key into the registry now would
+  // Fail-closed mirror gate for the null/empty-store case: an unreadable or
+  // empty store is always transient here — this codebase (v2 line) only ever
+  // runs on V2 stacks (v1 stacks run v1-line images), and every V2 stack has
+  // a store. Writing the auth-store key into the registry now would
   // re-pollute the file the V2 migration deliberately pruned (seen live:
-  // Center's providers.list polling hit ai-dev mid-restart on three hosts
-  // and re-grew one row each). A docker-socket marker was tried and
-  // rejected: the agent path runs as uid 1000 without socket access, so
+  // Center's providers.list polling hit ai-dev mid-restart and re-grew one
+  // row per host — once as a read failure, once as a successful-but-empty
+  // store response 2s after ai-dev start). A docker-socket marker was tried
+  // and rejected: the agent path runs as uid 1000 without socket access, so
   // the marker misfires exactly when it is needed most.
-  const storeUnreachable = v2mapForMirror === null && deps.readV2Credentials !== undefined;
+  // The reader-omitted case (unit stubs, v1-only paths) keeps legacy behavior.
+  const readerWired = deps.readV2Credentials !== undefined;
+  const storeUnusable = readerWired && (v2mapForMirror === null || v2mapForMirror.size === 0);
   for (const meta of out) {
     if (!meta.keyManagement || meta.registry.keyCount > 0) continue;
-    if (storeUnreachable) continue;
+    if (storeUnusable) continue;
     if (v2mapForMirror !== null) {
       const storeCreds = v2mapForMirror.get(meta.name) ?? [];
       if (storeCreds.length > 0) continue;

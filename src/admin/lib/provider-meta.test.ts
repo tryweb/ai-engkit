@@ -290,6 +290,25 @@ describe("collectProvidersMeta", () => {
     }
   });
 
+  test("successful-but-empty store never mirrors (startup transient)", async () => {
+    const v2deps: ProvidersMetaDeps = {
+      ...stubDeps,
+      readV2Credentials: async (): Promise<V2CredentialMap> => new Map(),
+    };
+    authStoreKeys.set("opencode-go", "nvapi-sk-from-auth-store");
+    try {
+      await withRegistry(null, async (fixture) => {
+        const meta = await collectProvidersMeta(v2deps);
+        const go = meta.providers.find((p) => p.name === "opencode-go");
+        expect(go?.registry.keyCount).toBe(0);
+        const persistedText = await Bun.file(fixture.registryPath).text().catch(() => "");
+        expect(persistedText).toBe("");
+      });
+    } finally {
+      authStoreKeys.delete("opencode-go");
+    }
+  });
+
   test("omitted store reader keeps the legacy mirror-write (v1-only paths)", async () => {
     authStoreKeys.set("opencode-go", "nvapi-sk-from-auth-store");
     try {
