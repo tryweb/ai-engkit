@@ -68,6 +68,15 @@ mismatched input; real failures surface with actionable status + body output.
   `200` at 02:59:15 with identical request parameters).
 - Negative test: `ADMIN_PASSWORD_TEST=wrongpass` → clean
   `FAIL: login rejected (status=401, body: {"error":"Invalid password"})`.
+- 2026-12-17: setting ambient `ADMIN_PASSWORD` still produced a 401; this did
+  not test the supplied password because the script resolves and replaces it.
+  Playwright login to the dev Admin succeeded with the supplied password, and
+  rerunning the script with that value supplied privately as
+  `ADMIN_PASSWORD_TEST` passed login and the authenticated status, providers,
+  and agent-model snapshot checks. The final configured-model catalog check
+  failed for `opencode-go/muse-spark-1.3-contributor`; successful authentication
+  does not imply the complete live smoke passed or establish why the model was
+  missing from the catalog.
 
 ## Related Files
 
