@@ -30,6 +30,15 @@ Fresh `up -d` fails or loops in four independent ways:
    `.env`; if login says "Invalid password" despite correct
    `ADMIN_PASSWORD`, append it to `.env.v2` (or restart after fixing) —
    no image rebuild needed, the server reads the file per request.
+5. **Missing `v2-b` buildx builder** — the V2 image build requires
+   `--builder v2-b` (the default docker-driver worker fails its network
+   prestart hook with a `libnftables.so.1` error), but the builder does
+   not exist on a fresh host (`ERROR: no builder "v2-b" found`). Create it
+   once with the docker-container driver:
+
+   ```sh
+   docker buildx create --name v2-b --driver docker-container --use
+   ```
 
 ## Verification (DooD networking)
 
