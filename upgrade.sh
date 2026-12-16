@@ -1272,7 +1272,7 @@ v2_wait_healthy() {    local i admin_port chamber_port
 # re-activated. OAuth entries cannot migrate non-interactively and are
 # reported for manual reconnection. Best-effort: warns, never fails.
 v2_migrate_credentials() {
-    local v2dev reg_tmp auth_tmp py_tmp store_tmp spec before after new_id
+    local v2dev reg_tmp auth_tmp py_tmp store_tmp spec new_id
     local p kid note is_active key
     local migrated=0 activated=0
     v2dev=$(v2_dc ps -q ai-dev 2>/dev/null | head -1 || true)
@@ -1414,7 +1414,64 @@ for _p, _w in want.items():
         done
     fi
     rm -f "$fix_tmp"
-    rm -f "$reg_tmp" "$auth_tmp" "$store_tmp"
+    # Prune migrated keys from the V2 file copy: V2's runtime truth is the
+    # credential store, and leaving migrated entries in the file makes every
+    # consumer of the union view show them twice. Any file key whose value
+    # already exists in the store is removed from the V2 copy (the V1
+    # original is untouched in its own admin-data dir). Keys missing from
+    # the store stay for a later retry. A .bak of the pre-prune file is kept.
+    local prune_py
+    prune_py="$(mktemp)"
+    cat > "$prune_py" <<'PYEOF'
+import json, os, shutil
+d = '/d/provider-keys.json'
+s = '/s/store.json'
+try:
+    with open(s) as f:
+        store = json.load(f)
+except Exception:
+    store = {}
+have = set()
+if isinstance(store, dict):
+    for _c in store.get('data', []):
+        if not isinstance(_c, dict):
+            continue
+        _v = _c.get('value')
+        if isinstance(_v, dict) and isinstance(_v.get('key'), str):
+            have.add((_c.get('integrationID'), _v['key']))
+try:
+    with open(d) as f:
+        reg = json.load(f)
+except Exception:
+    reg = None
+changed = False
+if isinstance(reg, dict):
+    provs = reg.get('providers', {})
+    if isinstance(provs, dict):
+        for _p, _pd in provs.items():
+            if not isinstance(_pd, dict) or not isinstance(_pd.get('keys'), list):
+                continue
+            kept = [k for k in _pd['keys']
+                    if not (isinstance(k, dict) and isinstance(k.get('value'), str)
+                            and (_p, k['value']) in have)]
+            if len(kept) != len(_pd['keys']):
+                _pd['keys'] = kept
+                changed = True
+if changed:
+    bak = d + '.v1-migrated.bak'
+    if not os.path.exists(bak):
+        shutil.copy2(d, bak)
+    with open(d, 'w') as f:
+        json.dump(reg, f, indent=2)
+    print('pruned')
+PYEOF
+    if docker exec --user 1000:1000 "$v2dev" opencode api credential.list > "$fix_tmp" 2>/dev/null \
+        && cp "$fix_tmp" "$(dirname "$fix_tmp")/store.json" \
+        && docker run --rm --user 0:0 -v "$(dirname "$prune_py"):/t:ro" -v "$(pwd)/admin-data-v2:/d" -v "$(dirname "$fix_tmp"):/s:ro" --entrypoint python3 "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" /t/"$(basename "$prune_py")" 2>/dev/null | grep -q pruned; then
+        ok "Migrated keys pruned from V2 registry file copy (V1 original untouched)"
+    fi
+    rm -f "$prune_py"
+    rm -f "$reg_tmp" "$auth_tmp" "$store_tmp" "$fix_tmp"
     info "Note: OAuth-connected providers (if any) cannot migrate non-interactively; reconnect them in Admin → Providers."
 }
 
