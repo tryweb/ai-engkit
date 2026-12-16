@@ -32,6 +32,22 @@ Do not rely on the Admin green dot or the `active` flag alone; confirm with quot
 
 The observed behavior is consistent with stale credential-selection state on the server side: the `active` flag write lands in `opencode.db` (all six rows were rewritten at the switch timestamp with only `5.` set active), but the running inference path keeps resolving the previous key. Container restart alone did not clear it in this incident. Deleting all credentials for the integration removes whatever stale selection/mapping the server holds, so recreated rows start from a clean state. The exact server-side caching or selection mechanism was not identified from inside the container; this entry records the recovery procedure, not the root cause.
 
+## Third Layer Found Later (2026-12-16, host .64): `auth.json` vs Store Flag
+
+A follow-up incident showed the same symptom with a sharper cause. Three sources of "active" disagreed on one host:
+
+- file registry `activeKeyId` = orphan file-only key (`k-mvgb63ov`, value tail `AKWu`, deleted from store by hand, kept in file as backup),
+- store `active=true` = `cred_…xZME` (`4. everstar…`),
+- `auth.json` `opencode-go.key` tail = `AKWu` — and **inference billed `AKWu`**, i.e. it followed `auth.json`, not the store flag.
+
+Code reason (`src/admin/agent/commands.ts`): the V1 set-active path (`finishKeySetActive`) does `setActiveProviderKey` (file) **plus `applyKeyAndRestart`** (writes the key value into `auth.json`, clears provider cache, restarts ai-dev). The V2 set-active path (`finishKeySetActiveV2`) only calls `credential.activate` (flips the store flag) — it never touches `auth.json` and never restarts. So on V2 stacks, switching keys in Center/Admin moves the display (both UIs read the store flag) while inference keeps using the `auth.json` value until something takes the V1 path (e.g. activating a file-resident key, which is exactly how the orphan got into `auth.json`).
+
+Related display trap: the V1 union overlay (`collectProvidersMeta`) marks a store row active only when the file `activeKeyId` is null; with an orphan file key selected, Center shows "Selected in registry" on the orphan row and unselected on every store row regardless of the store flag.
+
+Triage shortcut: compare three tails — file `activeKeyId`, store `active=true` id, `auth.json` `opencode-go.key` last 4 chars. If `auth.json` disagrees with the store flag, no amount of re-clicking active in the UI will move inference on the V2 path.
+
+Proposed structural fix (pending approval at time of writing, not yet implemented): after `credential.activate`, `finishKeySetActiveV2` should also write the activated credential's key value (available from `credential.list`, which returns plaintext values) via `applyKeyAndRestart`, mirroring the V1 path. Center needs no changes (dumb renderer).
+
 ## Side Effects / Tradeoffs
 
 - Deleting all keys is disruptive: every Go account is unusable between delete and recreate. Do it during low-traffic time and have the key values ready to re-enter.
