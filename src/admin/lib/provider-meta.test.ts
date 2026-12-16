@@ -245,4 +245,27 @@ describe("collectProvidersMeta", () => {
       expect(go?.authStoreKeyPresent).toBe(false);
     });
   });
+
+  test("does not mirror auth store into file when v2 store already holds keys", async () => {
+    const v2deps: ProvidersMetaDeps = {
+      ...stubDeps,
+      readV2Credentials: async (): Promise<V2CredentialMap> =>
+        new Map([["opencode-go", [{ id: "cred-abc", label: "work" }]]]),
+    };
+    authStoreKeys.set("opencode-go", "nvapi-sk-from-auth-store");
+    try {
+      await withRegistry(null, async (fixture) => {
+        const meta = await collectProvidersMeta(v2deps);
+        const go = meta.providers.find((p) => p.name === "opencode-go");
+        // Union still surfaces the store credential...
+        expect(go?.registry.keyCount).toBe(1);
+        expect(go?.registry.keys[0]).toMatchObject({ id: "cred-abc", note: "work" });
+        // ...but nothing was written back to the registry file.
+        const persistedText = await Bun.file(fixture.registryPath).text().catch(() => "");
+        expect(persistedText).toBe("");
+      });
+    } finally {
+      authStoreKeys.delete("opencode-go");
+    }
+  });
 });

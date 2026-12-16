@@ -191,8 +191,22 @@ export async function collectProvidersMeta(deps: ProvidersMetaDeps = REAL_META_D
   // the card (registry empty), so mirror it into the registry here — the
   // write-on-read is idempotent: addProviderKey dedupes by value and the
   // keyCount>0 guard skips cards that already surface keys.
+  // On V2 stacks the credential store (not auth.json) is the source of
+  // truth: when the store already holds key credentials for the provider,
+  // skip the mirror write, otherwise every Center query would re-add a
+  // file row that the V2 migration deliberately pruned away.
+  let v2mapForMirror: V2CredentialMap | null = null;
+  try {
+    if (deps.readV2Credentials) v2mapForMirror = await deps.readV2Credentials();
+  } catch {
+    v2mapForMirror = null;
+  }
   for (const meta of out) {
     if (!meta.keyManagement || meta.registry.keyCount > 0) continue;
+    if (v2mapForMirror !== null) {
+      const storeCreds = v2mapForMirror.get(meta.name) ?? [];
+      if (storeCreds.length > 0) continue;
+    }
     const authKey = authStoreKeys.get(meta.name);
     if (!authKey) continue;
     try {
