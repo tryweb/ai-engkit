@@ -1,6 +1,23 @@
 ## [Unreleased]
 
 
+## [2.1.5] - 2026-12-16
+
+### Added
+- Update-guard whitelist extended to OpenChamber 2.10.1 (all three anchors verified unique on the published tarball; guarded files byte-identical to 2.10.0).
+
+### Fixed
+- Auth-store mirror treats an empty store as unreachable for the mirror gate (fails closed instead of mirror-writing).
+
+### Changed
+- Upgrade OpenChamber from 2.10.0 to 2.10.1.
+- Upgrade GitLab CLI from 1.138.0 to 1.140.0.
+- Upgrade lean-ctx from 3.12.17 to 3.12.20.
+- Upgrade openspec from 2.4.0 to 2.4.1.
+
+### Documentation
+- Record v2-b builder setup and host-vs-v2dev `bun test` lesson in project knowledge.
+
 ## [2.1.4] - 2026-12-16
 
 ### Fixed
@@ -2839,7 +2856,7 @@
 
 ## Format
 
-[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.1.4...HEAD
+[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.1.5...HEAD
 [0.3.0]: https://github.com/tryweb/ai-engkit/releases/tag/v0.3.0
 [0.3.3]: https://github.com/tryweb/ai-engkit/compare/v0.3.0...v0.3.3
 [0.5.0]: https://github.com/tryweb/ai-engkit/compare/v0.3.3...v0.5.0
@@ -3065,4 +3082,5 @@
 [2.1.1]: https://github.com/tryweb/ai-engkit/compare/v2.1.0...v2.1.1
 [2.1.2]: https://github.com/tryweb/ai-engkit/compare/v2.1.1...v2.1.2
 [2.1.3]: https://github.com/tryweb/ai-engkit/compare/v2.1.2...v2.1.3
+[2.1.5]: https://github.com/tryweb/ai-engkit/compare/v2.1.4...v2.1.5
 [2.1.4]: https://github.com/tryweb/ai-engkit/compare/v2.1.3...v2.1.4
