@@ -1369,12 +1369,16 @@ PYEOF
     done
     ok "Provider API keys migrated to V2 credential store (${migrated} connected, ${activated} active as before)"
     fi
-    # Repair pass: connecting auto-activates the newest key, so on re-runs
-    # (or any ordering skew) another key may hold active. Re-assert the V1
-    # active key per provider when it exists in the store but is not active.
+    # Repair pass: connecting auto-activates the newest key, so right after a
+    # fresh migration another key may hold active. Re-assert the V1 active
+    # key per provider when it exists in the store but is not active.
+    # Only on runs that actually connected keys: on prune-only re-runs the
+    # store is already settled and the user's current choice must stand —
+    # the V1 snapshot is frozen at migration time and re-asserting it would
+    # revert the user's later switch (seen live on .64).
     local fix_tmp repair_ids rid
     fix_tmp="$(mktemp)"
-    if docker exec --user 1000:1000 "$v2dev" opencode api credential.list > "$fix_tmp" 2>/dev/null; then
+    if [ -n "$spec" ] && docker exec --user 1000:1000 "$v2dev" opencode api credential.list > "$fix_tmp" 2>/dev/null; then
         repair_ids=$(docker run --rm --user "$(id -u):$(id -g)" -v "$(dirname "$fix_tmp"):/s:ro" -v "$(dirname "$auth_tmp"):/a:ro" --entrypoint python3 "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" -c "
 import json
 try:
