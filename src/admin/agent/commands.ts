@@ -58,6 +58,7 @@ import {
   credentialActivate as realActivateV2Credential,
   credentialRemove as realRemoveV2Credential,
   credentialUpdate as realUpdateV2CredentialLabel,
+  readV2CredentialKey as realReadV2CredentialKey,
 } from "../lib/opencode-v2";
 import {
   collectAgentModelState,
@@ -139,6 +140,8 @@ export interface CommandDeps {
   /** Opencode v2 credential-store backend (v2 stacks); absent = V1 file/auth.json behavior. */
   readV2Credentials?: () => Promise<V2CredentialMap>;
   activateV2Credential?: (credentialId: string) => Promise<void>;
+  /** Plaintext key value for one v2 credential; null when unavailable. Absent = skip auth.json sync. */
+  readV2CredentialKey?: (provider: string, credentialId: string) => Promise<string | null>;
   removeV2Credential?: (credentialId: string) => Promise<void>;
   updateV2CredentialLabel?: (credentialId: string, label: string) => Promise<void>;
   waitForIdleSessions: () => Promise<IdleWaitOutcome>;
@@ -1019,6 +1022,37 @@ export function createCommandDispatcher(sender: CommandSender, deps: CommandDeps
         finished_at: deps.now(),
       }));
       return;
+    }
+    // Inference reads auth.json, not the store flag: sync the activated
+    // credential's key value so the switch actually takes effect (V1 path
+    // parity via applyKeyAndRestart). A null value (OAuth creds, redacted
+    // responses) means there is nothing to sync — keep the old path.
+    let keyValue: string | null = null;
+    try {
+      keyValue = await (deps.readV2CredentialKey ?? realReadV2CredentialKey)(payload.provider, payload.keyId);
+    } catch {
+      keyValue = null;
+    }
+    if (keyValue !== null && keyValue.length > 0) {
+      try {
+        await deps.applyActiveKey(payload.provider, keyValue);
+      } catch (error: unknown) {
+        // Store flag already flipped; roll it back so display and inference agree.
+        if (previousActiveId !== null && previousActiveId !== payload.keyId) {
+          try {
+            await activate(previousActiveId);
+          } catch {
+            // Best effort — reported below.
+          }
+        }
+        sender.send(buildAck(env.id, {
+          status: "failure",
+          message: `provider key ${payload.keyId} activated but inference auth update failed: ${error instanceof Error ? error.message : String(error)}`,
+          started_at: startedAt,
+          finished_at: deps.now(),
+        }));
+        return;
+      }
     }
     const applied = await restartPerMode(payload.mode);
     if (!applied.success) {
@@ -2121,6 +2155,7 @@ export function createRealCommandDeps(
     readProviderAuthSnapshot: realReadProviderAuthSnapshot,
     readV2Credentials: readV2CredentialMap,
     activateV2Credential: realActivateV2Credential,
+    readV2CredentialKey: realReadV2CredentialKey,
     removeV2Credential: realRemoveV2Credential,
     updateV2CredentialLabel: realUpdateV2CredentialLabel,
     waitForIdleSessions: () => waitForIdleSessions(probeIdleViaOpenCodeServer),

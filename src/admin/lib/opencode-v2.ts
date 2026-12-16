@@ -208,6 +208,32 @@ export async function credentialActivate(credentialID: string): Promise<void> {
   if (result.exitCode !== 0) throw new Error(result.stderr || "credential.activate failed");
 }
 
+/**
+ * Plaintext key value for one key-method credential, or null when the
+ * credential is absent, not key-method, or exposes no value. `credential.list`
+ * carries secret payloads — this function extracts only the one requested
+ * key and never logs or persists the raw response.
+ */
+export async function readV2CredentialKey(
+  integrationID: string,
+  credentialID: string,
+): Promise<string | null> {
+  assertValidId(integrationID, "integrationID");
+  assertValidCredentialId(credentialID);
+  const result = await runApi("credential.list", []);
+  if (result.exitCode !== 0) throw new Error(result.stderr || "credential.list failed");
+  const parsed = parseJsonGuarded(result.stdout);
+  if (!isRecord(parsed) || !Array.isArray(parsed.data)) throw new Error("Invalid credential list");
+  for (const item of parsed.data) {
+    if (!isRecord(item) || item.id !== credentialID) continue;
+    if (item.integrationID !== integrationID) continue;
+    const value = item.value;
+    if (!isRecord(value) || typeof value.key !== "string" || value.key.length === 0) return null;
+    return value.key;
+  }
+  return null;
+}
+
 export async function credentialRemove(credentialID: string): Promise<void> {
   assertValidCredentialId(credentialID);
   const result = await runApi("credential.remove", ["--param", `credentialID=${credentialID}`]);

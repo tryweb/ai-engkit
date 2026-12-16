@@ -39,6 +39,7 @@ interface Fixture {
   noteUpdates: Array<[string, string, string]>;
   v2Credentials: Map<string, Array<{ id: string; label: string }>>;
   v2Activations: string[];
+  v2KeyValues: Map<string, string>;
   v2Removals: string[];
   v2LabelUpdates: Array<[string, string]>;
   authApplies: Array<[string, string]>;
@@ -143,6 +144,7 @@ function createFixture(overrides: Partial<CommandDeps> = {}): Fixture {
   const noteUpdates: Array<[string, string, string]> = [];
   const v2Credentials = new Map<string, Array<{ id: string; label: string }>>();
   const v2Activations: string[] = [];
+  const v2KeyValues = new Map<string, string>();
   const v2Removals: string[] = [];
   const v2LabelUpdates: Array<[string, string]> = [];
   const authApplies: Array<[string, string]> = [];
@@ -238,6 +240,8 @@ function createFixture(overrides: Partial<CommandDeps> = {}): Fixture {
       activateV2Credential: async (credentialId: string) => {
         v2Activations.push(credentialId);
       },
+      readV2CredentialKey: async (_provider: string, credentialId: string) =>
+        v2KeyValues.get(credentialId) ?? null,
       removeV2Credential: async (credentialId: string) => {
         v2Removals.push(credentialId);
       },
@@ -377,6 +381,7 @@ function createFixture(overrides: Partial<CommandDeps> = {}): Fixture {
     noteUpdates,
     v2Credentials,
     v2Activations,
+    v2KeyValues,
     v2Removals,
     v2LabelUpdates,
     authApplies,
@@ -996,6 +1001,7 @@ describe("provider key commands", () => {
       { id: "cred-aaa", label: "work" },
       { id: "cred-bbb", label: "home" },
     ]);
+    fixture.v2KeyValues.set("cred-bbb", "nvapi-sk-home-value");
     const dispatcher = createCommandDispatcher(fixture.sender, fixture.deps);
 
     dispatcher.handle(commandEnvelope("set-active-v2", {
@@ -1015,7 +1021,63 @@ describe("provider key commands", () => {
     expect(fixture.v2Activations).toEqual(["cred-bbb"]);
     expect(fixture.restartAiDevCalls).toEqual(["ai-dev"]);
     expect(fixture.setActiveCalls).toEqual([]);
+    // Inference follows auth.json, so the activated value must be synced (V1 parity).
+    expect(fixture.authApplies).toEqual([["opencode-go", "nvapi-sk-home-value"]]);
+  });
+
+  test("v2 activate without a key value skips the auth.json sync", async () => {
+    const fixture = createFixture();
+    fixture.v2Credentials.set("opencode-go", [
+      { id: "cred-aaa", label: "work" },
+      { id: "cred-oauth", label: "oauth" },
+    ]);
+    // No v2KeyValues entry: OAuth-style credential with no plaintext key.
+    const dispatcher = createCommandDispatcher(fixture.sender, fixture.deps);
+
+    dispatcher.handle(commandEnvelope("set-active-v2-novalue", {
+      type: "providers.key.set-active",
+      provider: "opencode-go",
+      keyId: "cred-oauth",
+      mode: "force",
+    }));
+    await flushAsyncWork();
+
+    expect(fixture.sent[fixture.sent.length - 1]).toMatchObject({
+      type: MESSAGE_TYPES.ack,
+      payload: { status: "success", message: "provider key cred-oauth is active (force restart)" },
+    });
+    expect(fixture.v2Activations).toEqual(["cred-oauth"]);
     expect(fixture.authApplies).toEqual([]);
+  });
+
+  test("rolls the store flag back when the v2 auth.json sync fails", async () => {
+    const fixture = createFixture({
+      applyActiveKey: async () => {
+        throw new Error("auth.json unwritable");
+      },
+    });
+    fixture.v2Credentials.set("opencode-go", [
+      { id: "cred-aaa", label: "work" },
+      { id: "cred-bbb", label: "home" },
+    ]);
+    fixture.v2KeyValues.set("cred-bbb", "nvapi-sk-home-value");
+    const dispatcher = createCommandDispatcher(fixture.sender, fixture.deps);
+
+    dispatcher.handle(commandEnvelope("set-active-v2-rollback", {
+      type: "providers.key.set-active",
+      provider: "opencode-go",
+      keyId: "cred-bbb",
+      mode: "force",
+    }));
+    await flushAsyncWork();
+
+    expect(fixture.sent[fixture.sent.length - 1]).toMatchObject({
+      type: MESSAGE_TYPES.ack,
+      payload: { status: "failure", message: "provider key cred-bbb activated but inference auth update failed: auth.json unwritable" },
+    });
+    // Flag flipped to cred-bbb, then rolled back to the previous first row.
+    expect(fixture.v2Activations).toEqual(["cred-bbb", "cred-aaa"]);
+    expect(fixture.restartAiDevCalls).toEqual([]);
   });
 
   test("no-ops when the v2 credential is already active", async () => {
