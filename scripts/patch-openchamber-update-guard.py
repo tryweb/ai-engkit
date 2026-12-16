@@ -484,6 +484,15 @@ VERSION_PATCHES: dict[str, tuple[Patch, ...]] = {
     # (/api/openchamber/update-check, update-install, /api/opencode/upgrade,
     # upgrade-status); CLI still funnels through the guarded executeUpdate.
     "2.10.0": PATCHES_V2_8_0,
+    # 2.10.1 keeps the v2.8 source shape: all three anchors unique, all
+    # classify as apply (verified against the published
+    # @openchamber/web@2.10.1 tarball, sha256
+    # 51e3a366c577385dfc448e21cb5645a319701fda484bcc3051435a0a37f5e7de,
+    # with the module's own check_version/classify). All three guarded files
+    # are byte-identical to 2.10.0; update/upgrade route endpoint sets
+    # identical. The 2.10.0 -> 2.10.1 drift sits outside the anchors
+    # (dispatch-results additions, heavy-runs removals, rebuilt dist assets).
+    "2.10.1": PATCHES_V2_8_0,
 }
 
 
