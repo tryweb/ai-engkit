@@ -39,6 +39,29 @@ const KEY_MANAGED_LABELS: Record<string, string> = {
 /** Providers that also offer the ChatGPT Pro/Plus headless OAuth connection. */
 export const OAUTH_MANAGED_PROVIDERS = ["openai"] as const;
 
+import { dockerCommand } from "./docker";
+
+/**
+ * True when this host carries an opencode V2 data volume (any compose
+ * project prefix). Used to fail the auth-store mirror closed: on V2 stacks
+ * the credential store is the source of truth, so an unreachable store
+ * means "transient exec failure, write nothing", never "v1 stack, mirror
+ * away". A lingering volume after stack removal only hides one file row
+ * for as long as the store stays unreachable — self-heals on next success.
+ */
+export async function hasV2DataVolume(): Promise<boolean> {
+  try {
+    const result = await dockerCommand("volume ls --format {{.Name}}", 10_000);
+    if (result.exitCode !== 0) return false;
+    return result.stdout
+      .split("\n")
+      .map((line) => line.trim())
+      .some((name) => name.endsWith("opencode-data-v2"));
+  } catch {
+    return false;
+  }
+}
+
 export interface ProvidersMetaDeps {
   readonly readAuthKey: (provider: string) => Promise<string | null>;
   readonly readOAuthPresence: (provider: string) => Promise<boolean>;
@@ -48,12 +71,18 @@ export interface ProvidersMetaDeps {
    * swallowed by the collector, so v1 stacks keep legacy behavior.
    */
   readonly readV2Credentials?: () => Promise<V2CredentialMap>;
+  /**
+   * V2-stack marker for the mirror gate. Omitted = assume no V2 stack
+   * (unit tests, v1-only paths) and keep the legacy mirror-write.
+   */
+  readonly isV2StackPresent?: () => Promise<boolean>;
 }
 
 const REAL_META_DEPS: ProvidersMetaDeps = {
   readAuthKey: readProviderAuthKey,
   readOAuthPresence: readProviderOAuthPresence,
   readV2Credentials: readV2CredentialMap,
+  isV2StackPresent: hasV2DataVolume,
 };
 
 /** One key-method credential from the opencode v2 store (no secret value — id/label only). */
@@ -201,11 +230,27 @@ export async function collectProvidersMeta(deps: ProvidersMetaDeps = REAL_META_D
   } catch {
     v2mapForMirror = null;
   }
+  // Fail-closed mirror gate for the null-store case: when the store read
+  // failed but this host carries a V2 stack, the failure is transient —
+  // writing the auth-store key into the registry now would re-pollute the
+  // file the V2 migration deliberately pruned (seen live: two hosts
+  // re-grew one row each after upgrading to the store-present gate).
+  // Only a host with no V2 stack at all keeps the legacy mirror-write.
+  let v2StackPresent = false;
+  if (v2mapForMirror === null) {
+    try {
+      v2StackPresent = deps.isV2StackPresent ? await deps.isV2StackPresent() : false;
+    } catch {
+      v2StackPresent = false;
+    }
+  }
   for (const meta of out) {
     if (!meta.keyManagement || meta.registry.keyCount > 0) continue;
     if (v2mapForMirror !== null) {
       const storeCreds = v2mapForMirror.get(meta.name) ?? [];
       if (storeCreds.length > 0) continue;
+    } else if (v2StackPresent) {
+      continue;
     }
     const authKey = authStoreKeys.get(meta.name);
     if (!authKey) continue;

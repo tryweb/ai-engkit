@@ -268,4 +268,47 @@ describe("collectProvidersMeta", () => {
       authStoreKeys.delete("opencode-go");
     }
   });
+
+  test("unreachable store on a V2 stack does not mirror (fail-closed)", async () => {
+    const v2deps: ProvidersMetaDeps = {
+      ...stubDeps,
+      readV2Credentials: async (): Promise<V2CredentialMap> => {
+        throw new Error("transient exec failure");
+      },
+      isV2StackPresent: async () => true,
+    };
+    authStoreKeys.set("opencode-go", "nvapi-sk-from-auth-store");
+    try {
+      await withRegistry(null, async (fixture) => {
+        const meta = await collectProvidersMeta(v2deps);
+        const go = meta.providers.find((p) => p.name === "opencode-go");
+        expect(go?.registry.keyCount).toBe(0);
+        const persistedText = await Bun.file(fixture.registryPath).text().catch(() => "");
+        expect(persistedText).toBe("");
+      });
+    } finally {
+      authStoreKeys.delete("opencode-go");
+    }
+  });
+
+  test("unreachable store with no V2 stack keeps the legacy mirror-write", async () => {
+    const v2deps: ProvidersMetaDeps = {
+      ...stubDeps,
+      readV2Credentials: async (): Promise<V2CredentialMap> => {
+        throw new Error("v1 stack: no v2 store");
+      },
+      isV2StackPresent: async () => false,
+    };
+    authStoreKeys.set("opencode-go", "nvapi-sk-from-auth-store");
+    try {
+      await withRegistry(null, async () => {
+        const meta = await collectProvidersMeta(v2deps);
+        const go = meta.providers.find((p) => p.name === "opencode-go");
+        expect(go?.registry.keyCount).toBe(1);
+        expect(go?.registry.keys[0]?.note).toBe("imported from auth store");
+      });
+    } finally {
+      authStoreKeys.delete("opencode-go");
+    }
+  });
 });
