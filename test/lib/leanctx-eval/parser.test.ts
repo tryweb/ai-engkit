@@ -113,7 +113,7 @@ describe("parseRecords", () => {
   test("rejects 40 unique records when one pair is substituted", () => {
     const manifest = parseManifest(createManifestInput());
     const records: unknown[] = [...createRecordsInput()];
-    const first = records[0];
+    const first = records[0] as Record<string, unknown>;
     if (first === undefined) throw new Error("test fixture is empty");
     records[0] = { ...first, scenarioId: "not-in-manifest" };
 
@@ -123,7 +123,7 @@ describe("parseRecords", () => {
   test("rejects an unknown record property", () => {
     const manifest = parseManifest(createManifestInput());
     const records: unknown[] = [...createRecordsInput()];
-    const first = createRecordsInput()[0];
+    const first = createRecordsInput()[0] as Record<string, unknown>;
     if (first === undefined) throw new Error("test fixture is empty");
     records[0] = { ...first, unexpected: true };
 
