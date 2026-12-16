@@ -1,7 +1,11 @@
 ## [Unreleased]
 
 
-## [2.1.3] - 2026-12-16
+## [2.1.4] - 2026-12-16
+
+### Fixed
+- V2 key set-active now syncs the activated credential's key value into `auth.json` (plus cache clear and restart, V1-path parity): previously `credential.activate` only flipped the store flag, so Center/Admin showed the new key while inference kept billing the old one
+- Auth-store mirror fails closed when the v2 credential store is unreachable: an unreadable store on this codebase is always transient (v2 line only runs on V2 stacks), so the mirror no longer writes — previously a post-restart transient re-polluted the pruned registry (seen live on three hosts)
 
 ### Fixed
 - Auth-store mirror now fails closed when the v2 credential store is unreachable on a V2 stack (previously any transient `docker exec` failure fell back to the legacy mirror-write and re-polluted the pruned registry — seen live on two hosts after v2.1.2; hosts with no V2 stack keep the legacy behavior)
@@ -2835,7 +2839,7 @@
 
 ## Format
 
-[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.1.3...HEAD
+[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.1.4...HEAD
 [0.3.0]: https://github.com/tryweb/ai-engkit/releases/tag/v0.3.0
 [0.3.3]: https://github.com/tryweb/ai-engkit/compare/v0.3.0...v0.3.3
 [0.5.0]: https://github.com/tryweb/ai-engkit/compare/v0.3.3...v0.5.0
@@ -3061,3 +3065,4 @@
 [2.1.1]: https://github.com/tryweb/ai-engkit/compare/v2.1.0...v2.1.1
 [2.1.2]: https://github.com/tryweb/ai-engkit/compare/v2.1.1...v2.1.2
 [2.1.3]: https://github.com/tryweb/ai-engkit/compare/v2.1.2...v2.1.3
+[2.1.4]: https://github.com/tryweb/ai-engkit/compare/v2.1.3...v2.1.4
