@@ -1,6 +1,6 @@
+import { parse, stringify } from "smol-toml";
 import { execInAiDev } from "./docker";
 import { filterToSchema } from "./leanctx-schema";
-import { parse, stringify } from "smol-toml";
 
 export const BASELINE_CONFIG_PATH = "/etc/lean-ctx/config.default.toml";
 export const GLOBAL_CONFIG_PATH = "/home/devuser/.config/lean-ctx/config.toml";
@@ -34,13 +34,26 @@ export interface LeanCtxApplyDeps {
   readonly exec: typeof execInAiDev;
 }
 
+export interface LeanCtxValidationDeps {
+  readonly exec: typeof execInAiDev;
+  readonly readFile?: typeof readRawConfigFile;
+}
+
+export interface LeanCtxWriteDeps {
+  readonly readFile: typeof readRawConfigFile;
+  readonly writeFile: typeof writeRawConfigFile;
+}
+
 export interface ConfigFileResult {
   config: LeanCtxConfig;
   present: boolean;
   parseError?: string;
 }
 
-export function parseLeanCtxToml(content: string, path: string): ConfigFileResult {
+export function parseLeanCtxToml(
+  content: string,
+  path: string,
+): ConfigFileResult {
   try {
     return { config: parse(content) as LeanCtxConfig, present: true };
   } catch (error) {
@@ -65,7 +78,10 @@ async function readRawConfigFile(path: string): Promise<string | null> {
   return result.exitCode === 0 && result.stdout ? result.stdout : null;
 }
 
-async function writeRawConfigFile(path: string, content: string): Promise<boolean> {
+async function writeRawConfigFile(
+  path: string,
+  content: string,
+): Promise<boolean> {
   const b64 = Buffer.from(content, "utf-8").toString("base64");
   const result = await execInAiDev(
     `mkdir -p "$(dirname ${path})" && echo '${b64}' | base64 -d > ${path} && chmod 600 ${path} && echo OK`,
@@ -76,7 +92,9 @@ async function writeRawConfigFile(path: string, content: string): Promise<boolea
 
 async function readConfigFile(path: string): Promise<ConfigFileResult> {
   const raw = await readRawConfigFile(path);
-  return raw === null ? { config: {}, present: false } : parseLeanCtxToml(raw, path);
+  return raw === null
+    ? { config: {}, present: false }
+    : parseLeanCtxToml(raw, path);
 }
 
 export async function readLeanCtxBaseline(): Promise<ConfigFileResult> {
@@ -102,7 +120,10 @@ export function mergeLeanCtxConfig(...configs: LeanCtxConfig[]): LeanCtxConfig {
   return configs.reduce((merged, config) => deepMerge(merged, config), {});
 }
 
-function deepMerge(target: LeanCtxConfig, source: LeanCtxConfig): LeanCtxConfig {
+function deepMerge(
+  target: LeanCtxConfig,
+  source: LeanCtxConfig,
+): LeanCtxConfig {
   const result = { ...target };
   for (const [key, value] of Object.entries(source)) {
     if (
@@ -113,7 +134,10 @@ function deepMerge(target: LeanCtxConfig, source: LeanCtxConfig): LeanCtxConfig 
       typeof target[key] === "object" &&
       !Array.isArray(target[key])
     ) {
-      result[key] = deepMerge(target[key] as LeanCtxConfig, value as LeanCtxConfig);
+      result[key] = deepMerge(
+        target[key] as LeanCtxConfig,
+        value as LeanCtxConfig,
+      );
     } else {
       result[key] = value;
     }
@@ -174,28 +198,41 @@ export function serializeLeanCtxConfig(config: LeanCtxConfig): string {
 
 export async function writeLeanCtxConfig(
   config: LeanCtxConfig,
-  options: { allowOverwriteMalformed?: boolean } = {},
+  deps: LeanCtxWriteDeps = {
+    readFile: readRawConfigFile,
+    writeFile: writeRawConfigFile,
+  },
 ): Promise<{ ok: boolean; error?: string }> {
   const supportedConfig = filterToSchema(config);
 
-  // Merge into the existing raw text to preserve comments/sections; fall back
-  // to a full serialization when the file is absent or the merge is unsafe.
-  let toml = serializeLeanCtxConfig(config);
-  const raw = await readRawConfigFile(GLOBAL_CONFIG_PATH);
+  const raw = await deps.readFile(GLOBAL_CONFIG_PATH);
+  let mergedConfig: LeanCtxConfig = supportedConfig;
+  let toml: string;
   if (raw !== null) {
-    const rawConfig = parseTomlSafe(raw);
-    const mergedConfig = mergeLeanCtxConfig(rawConfig, supportedConfig);
-    const hasUnsupportedKeys = !deepEqual(rawConfig, filterToSchema(rawConfig));
-    const merged = hasUnsupportedKeys ? null : mergeConfigIntoToml(raw, supportedConfig);
-    if (merged === null && !options.allowOverwriteMalformed && !hasUnsupportedKeys) {
-      return { ok: false, error: `${GLOBAL_CONFIG_PATH} is malformed; reset the configuration before saving` };
+    if (!isValidToml(raw)) {
+      return {
+        ok: false,
+        error: `${GLOBAL_CONFIG_PATH} cannot be safely updated while preserving its existing settings and comments; reset the configuration before saving`,
+      };
     }
-    if (merged !== null) toml = merged;
-    else if (hasUnsupportedKeys) toml = serializeLeanCtxConfig(mergedConfig);
+    const rawConfig = parseTomlSafe(raw);
+    mergedConfig = mergeLeanCtxConfig(rawConfig, supportedConfig);
+    const merged = getCandidateToml(mergedConfig, raw);
+    if (merged === null) {
+      return {
+        ok: false,
+        error: `${GLOBAL_CONFIG_PATH} cannot be safely updated while preserving its existing settings and comments; reset the configuration before saving`,
+      };
+    }
+    toml = merged;
+  } else {
+    toml = stringify(expandDottedKeys(mergedConfig));
   }
 
-  const ok = await writeRawConfigFile(GLOBAL_CONFIG_PATH, toml);
-  return ok ? { ok: true } : { ok: false, error: "Failed to write lean-ctx config in ai-dev" };
+  const ok = await deps.writeFile(GLOBAL_CONFIG_PATH, toml);
+  return ok
+    ? { ok: true }
+    : { ok: false, error: "Failed to write lean-ctx config in ai-dev" };
 }
 
 export interface LeanCtxResetDeps {
@@ -216,7 +253,9 @@ export async function resetLeanCtxConfig(
 ): Promise<{ ok: boolean; error?: string }> {
   const toml = serializeLeanCtxConfig(baseline);
   const ok = await deps.writeFile(GLOBAL_CONFIG_PATH, toml);
-  return ok ? { ok: true } : { ok: false, error: "Failed to write lean-ctx config in ai-dev" };
+  return ok
+    ? { ok: true }
+    : { ok: false, error: "Failed to write lean-ctx config in ai-dev" };
 }
 
 /**
@@ -225,8 +264,15 @@ export async function resetLeanCtxConfig(
  * blank lines, section headers, and unchanged multi-line arrays/tables).
  * Returns null when the document cannot be parsed.
  */
-export function mergeConfigIntoToml(rawToml: string, config: LeanCtxConfig): string | null {
+export function mergeConfigIntoToml(
+  rawToml: string,
+  config: LeanCtxConfig,
+): string | null {
   const originalConfig = parseTomlSafe(rawToml);
+  if (rawToml.trim() && !isValidToml(rawToml)) return null;
+  const expandedConfig = expandDottedKeys(config);
+  const mergedConfig = mergeLeanCtxConfig(originalConfig, expandedConfig);
+  const serialized = stringify(expandedConfig);
   const lines = rawToml.split("\n");
 
   // Safety: if the raw TOML is non-empty but failed to parse (parseTomlSafe
@@ -235,82 +281,117 @@ export function mergeConfigIntoToml(rawToml: string, config: LeanCtxConfig): str
   // full serialization instead.
   const hasAssignments = lines.some((l) => {
     const t = l.trim();
-    return t !== "" && !t.startsWith("#") && !t.startsWith("[") && findAssignment(t) !== -1;
+    return (
+      t !== "" &&
+      !t.startsWith("#") &&
+      !t.startsWith("[") &&
+      findAssignment(t) !== -1
+    );
   });
   if (Object.keys(originalConfig).length === 0 && hasAssignments) {
     return null;
   }
 
-  const changedKeys = new Set<string>();
-  for (const key of Object.keys(config)) {
-    if (!deepEqual(originalConfig[key], config[key])) changedKeys.add(key);
-  }
-  for (const key of Object.keys(originalConfig)) {
-    if (!(key in config)) changedKeys.add(key);
-  }
+  if (deepEqual(originalConfig, mergedConfig)) return rawToml;
+  return mergeTomlAssignments(rawToml, originalConfig, mergedConfig);
+}
 
-  const serialized = new Map<string, string>();
+function isValidToml(content: string): boolean {
+  try {
+    parse(content);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function flattenConfig(
+  config: LeanCtxConfig,
+  prefix = "",
+  result: Map<string, unknown> = new Map(),
+): Map<string, unknown> {
   for (const [key, value] of Object.entries(config)) {
-    serialized.set(key, tomlValue(key, value));
+    const path = prefix ? `${prefix}.${key}` : key;
+    if (isPlainObject(value)) flattenConfig(value, path, result);
+    else result.set(path, value);
   }
+  return result;
+}
 
-  const result: string[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    const trimmed = line.trim();
-
-    if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("[")) {
-      result.push(line);
-      i++;
-      continue;
-    }
-
-    const eq = findAssignment(trimmed);
-    if (eq === -1) {
-      result.push(line);
-      i++;
-      continue;
-    }
-
-    const key = trimmed.slice(0, eq).trim();
-    if (!/^[A-Za-z0-9_.-]+$/.test(key) || !changedKeys.has(key)) {
-      result.push(line);
-      i++;
-      continue;
-    }
-
-    if (isMultiLineValue(trimmed.slice(eq + 1))) {
-      let j = i;
-      let depth = bracketDepth(trimmed);
-      while (j < lines.length && depth > 0) {
-        j++;
-        if (j < lines.length) depth += bracketDepth(lines[j]);
+function mergeTomlAssignments(
+  rawToml: string,
+  originalConfig: LeanCtxConfig,
+  config: LeanCtxConfig,
+): string | null {
+  const result = rawToml.split("\n");
+  const original = flattenConfig(originalConfig);
+  const candidate = flattenConfig(config);
+  for (const path of candidate.keys()) {
+    if (deepEqual(original.get(path), candidate.get(path))) continue;
+    const root = path.split(".")[0];
+    if (
+      result.some((line) => new RegExp(`^\\s*${root}\\s*=\\s*\\{`).test(line))
+    )
+      return null;
+  }
+  for (const [path, value] of candidate) {
+    if (deepEqual(original.get(path), value)) continue;
+    const parts = path.split(".");
+    const key = parts.pop()!;
+    const targetSection = parts.join(".");
+    const assignment = tomlValue(key, value);
+    let activeSection = "";
+    let found = -1;
+    for (let i = 0; i < result.length; i++) {
+      const header = /^\s*\[([^\]]+)\]\s*(?:#.*)?$/.exec(result[i]);
+      if (header) {
+        activeSection = header[1];
+        continue;
       }
-      result.push(serialized.get(key) ?? line);
-      i = j + 1;
-    } else {
-      result.push(serialized.get(key) ?? line);
-      i++;
+      if (
+        activeSection === targetSection &&
+        result[i].trim().startsWith(`${key} =`)
+      ) {
+        found = i;
+        break;
+      }
     }
-  }
-
-  const appended: string[] = [];
-  for (const [key, value] of serialized) {
-    if (changedKeys.has(key) && !(key in originalConfig)) {
-      // Dedup: the key may already appear in the result lines (e.g. dotted
-      // keys like `archive.enabled` that parseTomlSafe surfaces as nested
-      // objects, not flat keys). Appending it again would create duplicate
-      // TOML keys.
-      if (result.some((l) => l.trim().startsWith(`${key} =`))) continue;
-      appended.push(value);
+    if (found >= 0) {
+      if (
+        isMultiLineValue(result[found].slice(findAssignment(result[found]) + 1))
+      ) {
+        let end = found;
+        let depth = bracketDepth(result[found]);
+        while (end + 1 < result.length && depth > 0) {
+          end++;
+          depth += bracketDepth(result[end]);
+        }
+        result.splice(found, end - found + 1, assignment);
+        continue;
+      }
+      result[found] = assignment;
+      continue;
     }
+    if (!targetSection) {
+      result.push(assignment);
+      continue;
+    }
+    let headerIndex = result.findIndex(
+      (line) => line.trim() === `[${targetSection}]`,
+    );
+    if (headerIndex < 0) {
+      result.push("", `[${targetSection}]`, assignment);
+      continue;
+    }
+    let insertAt = result.length;
+    for (let i = headerIndex + 1; i < result.length; i++) {
+      if (/^\s*\[{1,2}/.test(result[i])) {
+        insertAt = i;
+        break;
+      }
+    }
+    result.splice(insertAt, 0, assignment);
   }
-  if (appended.length > 0) {
-    if (result.length > 0 && result[result.length - 1] !== "") result.push("");
-    result.push(...appended);
-  }
-
   return result.join("\n");
 }
 
@@ -372,27 +453,69 @@ function stringifyScalar(value: unknown): string {
     return "[" + value.map((v) => stringifyScalar(v)).join(", ") + "]";
   }
   const entries = Object.entries(value as Record<string, unknown>);
-  return "{ " + entries.map(([k, v]) => `${k} = ${stringifyScalar(v)}`).join(", ") + " }";
+  return (
+    "{ " +
+    entries.map(([k, v]) => `${k} = ${stringifyScalar(v)}`).join(", ") +
+    " }"
+  );
 }
 
 function deepEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
-  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  if (
+    a === null ||
+    b === null ||
+    typeof a !== "object" ||
+    typeof b !== "object"
+  )
+    return false;
   if (Array.isArray(a) !== Array.isArray(b)) return false;
   if (Array.isArray(a)) {
     if (a.length !== (b as unknown[]).length) return false;
-    return (a as unknown[]).every((v, idx) => deepEqual(v, (b as unknown[])[idx]));
+    return (a as unknown[]).every((v, idx) =>
+      deepEqual(v, (b as unknown[])[idx]),
+    );
   }
   const aKeys = Object.keys(a as Record<string, unknown>);
   const bKeys = Object.keys(b as Record<string, unknown>);
   if (aKeys.length !== bKeys.length) return false;
-  return aKeys.every((k) => deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+  return aKeys.every((k) =>
+    deepEqual(
+      (a as Record<string, unknown>)[k],
+      (b as Record<string, unknown>)[k],
+    ),
+  );
 }
 
-export async function validateLeanCtxConfig(config: LeanCtxConfig): Promise<ValidationResult> {
-  const toml = serializeLeanCtxConfig(config);
-  const result = await execInAiDev(
-    `cat <<'TOMLEOF' | lean-ctx config validate -\n${toml}\nTOMLEOF`,
+export async function validateLeanCtxConfig(
+  config: LeanCtxConfig,
+  deps: LeanCtxValidationDeps = {
+    exec: execInAiDev,
+    readFile: readRawConfigFile,
+  },
+): Promise<ValidationResult> {
+  const raw = await (deps.readFile ?? readRawConfigFile)(GLOBAL_CONFIG_PATH);
+  if (raw !== null && !isValidToml(raw)) {
+    return {
+      ok: false,
+      error: `${GLOBAL_CONFIG_PATH} cannot be safely updated while preserving its existing settings and comments; reset the configuration before validating`,
+    };
+  }
+  const savedConfig = raw === null ? {} : parseTomlSafe(raw);
+  const candidate = mergeLeanCtxConfig(savedConfig, filterToSchema(config));
+  const toml = getCandidateToml(candidate, raw);
+  if (toml === null) {
+    return {
+      ok: false,
+      error: `${GLOBAL_CONFIG_PATH} cannot be safely updated while preserving its existing settings and comments; reset the configuration before validating`,
+    };
+  }
+  const encoded = Buffer.from(toml, "utf-8").toString("base64");
+  const result = await deps.exec(
+    `validation_dir="$(mktemp -d)" && trap 'rm -rf "$validation_dir"' EXIT && ` +
+      `mkdir -p "$validation_dir/lean-ctx" && ` +
+      `printf '%s' '${encoded}' | base64 -d > "$validation_dir/lean-ctx/config.toml" && ` +
+      `XDG_CONFIG_HOME="$validation_dir" lean-ctx config validate`,
     15_000,
   );
 
@@ -407,11 +530,24 @@ export async function validateLeanCtxConfig(config: LeanCtxConfig): Promise<Vali
   };
 }
 
+function getCandidateToml(
+  candidate: LeanCtxConfig,
+  raw: string | null,
+): string | null {
+  const normalizedCandidate = expandDottedKeys(candidate);
+  if (raw === null) return stringify(normalizedCandidate);
+  const merged = mergeConfigIntoToml(raw, normalizedCandidate);
+  if (merged === null) return null;
+  return deepEqual(parseTomlSafe(merged), normalizedCandidate) ? merged : null;
+}
+
 const REAL_APPLY_DEPS: LeanCtxApplyDeps = {
   exec: execInAiDev,
 };
 
-export async function applyLeanCtxConfig(deps: LeanCtxApplyDeps = REAL_APPLY_DEPS): Promise<ApplyResult> {
+export async function applyLeanCtxConfig(
+  deps: LeanCtxApplyDeps = REAL_APPLY_DEPS,
+): Promise<ApplyResult> {
   const result = await deps.exec("lean-ctx config apply 2>&1", 15_000);
   const output = result.stdout || result.stderr || "";
 

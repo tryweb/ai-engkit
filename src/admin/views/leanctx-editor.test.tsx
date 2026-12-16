@@ -16,6 +16,13 @@ function renderHtml(): string {
 }
 
 describe("LeanCtxEditorPage", () => {
+  it("renders validation errors and warnings as text rather than HTML", () => {
+    const rendered = renderHtml();
+    expect(rendered).toContain('message.textContent = "✗ Validation failed: "');
+    expect(rendered).toContain("item.textContent = w");
+    expect(rendered).not.toContain("data.warnings.map(w => '<li>'");
+    expect(rendered).not.toContain('output.innerHTML = \'<div class="text-danger">✗ Validation failed:');
+  });
   it("preserves configuration values in the page tree without HTML entity escaping", () => {
     const rendered = renderProps();
 

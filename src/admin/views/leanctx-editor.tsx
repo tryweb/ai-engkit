@@ -1,7 +1,10 @@
 import { html, raw } from "hono/html";
 import type { FC } from "hono/jsx";
+import {
+  getSchemaBySection,
+  type LeanCtxSchemaEntry,
+} from "../lib/leanctx-schema";
 import { Layout } from "./layout";
-import { getSchemaBySection, type LeanCtxSchemaEntry } from "../lib/leanctx-schema";
 
 interface LeanCtxEditorProps {
   config: Record<string, unknown>;
@@ -22,16 +25,35 @@ function formatValue(value: unknown): string {
 
 function getInputType(entry: LeanCtxSchemaEntry): string {
   switch (entry.type) {
-    case "boolean": return "checkbox";
-    case "number": return "number";
-    case "select": return "select";
-    case "json": return "textarea";
-    case "textarea": return "textarea";
-    default: return "text";
+    case "boolean":
+      return "checkbox";
+    case "number":
+      return "number";
+    case "select":
+      return "select";
+    case "json":
+      return "textarea";
+    case "textarea":
+      return "textarea";
+    default:
+      return "text";
   }
 }
 
-function renderInput(entry: LeanCtxSchemaEntry, value: unknown, disabled: boolean) {
+function getConfigValue(config: Record<string, unknown>, key: string): unknown {
+  let current: unknown = config;
+  for (const segment of key.split(".")) {
+    if (current === null || typeof current !== "object") return undefined;
+    current = (current as Record<string, unknown>)[segment];
+  }
+  return current;
+}
+
+function renderInput(
+  entry: LeanCtxSchemaEntry,
+  value: unknown,
+  disabled: boolean,
+) {
   const inputType = getInputType(entry);
   const formattedValue = formatValue(value);
   const min = entry.min !== undefined ? `min="${entry.min}"` : "";
@@ -53,7 +75,11 @@ function renderInput(entry: LeanCtxSchemaEntry, value: unknown, disabled: boolea
   }
 }
 
-const LeanCtxEditorContent: FC<LeanCtxEditorProps> = ({ config, meta, schema }) => {
+const LeanCtxEditorContent: FC<LeanCtxEditorProps> = ({
+  config,
+  meta,
+  schema,
+}) => {
   const sections = getSchemaBySection(schema);
 
   return html`
@@ -61,21 +87,27 @@ const LeanCtxEditorContent: FC<LeanCtxEditorProps> = ({ config, meta, schema }) 
       <div class="editor-header">
         <h1>LeanCTX Configuration</h1>
         <div class="editor-meta">
-          ${meta && html`
+          ${
+            meta &&
+            html`
             <span class="text-sm text-muted">
               Global: <code>${meta.globalPath}</code>
               | Baseline: <code>${meta.baselinePath}</code>
             </span>
-          `}
+          `
+          }
         </div>
       </div>
-      ${(meta?.runtimeParseError || meta?.baselineParseError) && html`
+      ${
+        (meta?.runtimeParseError || meta?.baselineParseError) &&
+        html`
         <div class="config-error text-danger" role="alert">
           <strong>Configuration requires repair.</strong>
           ${meta.runtimeParseError || meta.baselineParseError}
           <span>Use Reset to Defaults to restore the baseline and repair the configuration.</span>
         </div>
-      `}
+      `
+      }
 
       <div class="editor-actions" aria-label="Configuration actions">
         <button class="btn-primary" onclick="saveConfig()">Save Changes</button>
@@ -90,7 +122,8 @@ const LeanCtxEditorContent: FC<LeanCtxEditorProps> = ({ config, meta, schema }) 
       <p id="config-status" class="text-sm text-muted" aria-live="polite">Saved configuration loaded. Apply when ready; applying runs lean-ctx config apply in ai-dev.</p>
 
       <form id="config-form">
-        ${Object.entries(sections).map(([sectionName, entries]) => html`
+        ${Object.entries(sections).map(
+          ([sectionName, entries]) => html`
           <fieldset class="config-section">
             <legend>${sectionName}</legend>
             <table class="config-table">
@@ -103,7 +136,8 @@ const LeanCtxEditorContent: FC<LeanCtxEditorProps> = ({ config, meta, schema }) 
               </thead>
               <tbody>
                 ${entries.map((entry) => {
-                  const value = config[entry.key];
+                  const configuredValue = getConfigValue(config, entry.key);
+                  const value = configuredValue ?? entry.default;
                   const isDefault = value === entry.default;
                   return html`
                     <tr data-key="${entry.key}" class="${isDefault ? "is-default" : ""}">
@@ -129,7 +163,8 @@ const LeanCtxEditorContent: FC<LeanCtxEditorProps> = ({ config, meta, schema }) 
               </tbody>
             </table>
           </fieldset>
-        `)}
+        `,
+        )}
       </form>
 
       <div id="validate-modal" class="modal-overlay" style="display:none;">
@@ -222,13 +257,29 @@ const LeanCtxEditorContent: FC<LeanCtxEditorProps> = ({ config, meta, schema }) 
         });
         const data = await res.json();
         const output = document.getElementById("validate-output");
+        output.replaceChildren();
+        const message = document.createElement("div");
         if (data.ok) {
-          output.innerHTML = '<div class="text-success">✓ Configuration is valid</div>';
+          message.className = "text-success";
+          message.textContent = "✓ Configuration is valid";
+          output.append(message);
           if (data.warnings && data.warnings.length) {
-            output.innerHTML += '<div class="text-warning mt-2">Warnings:<ul>' + data.warnings.map(w => '<li>' + w + '</li>').join('') + '</ul></div>';
+            const warnings = document.createElement("div");
+            warnings.className = "text-warning mt-2";
+            warnings.append("Warnings:");
+            const list = document.createElement("ul");
+            data.warnings.forEach(w => {
+              const item = document.createElement("li");
+              item.textContent = w;
+              list.append(item);
+            });
+            warnings.append(list);
+            output.append(warnings);
           }
         } else {
-          output.innerHTML = '<div class="text-danger">✗ Validation failed: ' + (data.error || "Unknown error") + '</div>';
+          message.className = "text-danger";
+          message.textContent = "✗ Validation failed: " + (data.error || "Unknown error");
+          output.append(message);
         }
         document.getElementById("result-modal-title").textContent = "Validation Result";
         document.getElementById("validate-modal").style.display = "flex";
@@ -271,7 +322,9 @@ const LeanCtxEditorContent: FC<LeanCtxEditorProps> = ({ config, meta, schema }) 
         if (res.ok) {
           const baseline = data.config || {};
           for (const entry of ${raw(JSON.stringify(schema))}) {
-            setInputValue(entry.key, baseline[entry.key] !== undefined ? baseline[entry.key] : entry.default);
+            const baselineValue = entry.key.split(".").reduce((value, segment) =>
+              value && typeof value === "object" ? value[segment] : undefined, baseline);
+            setInputValue(entry.key, baselineValue !== undefined ? baselineValue : entry.default);
           }
           isDirty = false;
           hasSavedConfig = true;

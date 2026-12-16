@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { filterToSchema, LEANCTX_SCHEMA } from "./leanctx-schema";
+import {
+  filterToSchema,
+  LEANCTX_SCHEMA,
+  resolveSchemaDefaults,
+} from "./leanctx-schema";
 
 describe("filterToSchema", () => {
   test("removes unsupported legacy keys while preserving supported nested keys", () => {
@@ -10,14 +14,11 @@ describe("filterToSchema", () => {
       archive: { enabled: false },
     });
 
-    expect(filtered).toEqual({
-      tool_profile: "power",
-      archive: { enabled: false },
-    });
+    expect(filtered).toEqual({});
   });
 });
 
-describe("lean-ctx v3.9.20 compatibility", () => {
+describe("lean-ctx baseline compatibility", () => {
   test("exposes the supported secret redaction controls without inert issue 68 keys", () => {
     const keys = new Set(LEANCTX_SCHEMA.map((entry) => entry.key));
 
@@ -38,10 +39,18 @@ describe("lean-ctx v3.9.20 compatibility", () => {
     const filtered = filterToSchema({
       cognitive_mode: "full",
       search: { candidate_count: 100 },
-      loop_detection: { enabled: true, max_calls_per_tool: 50, max_total_calls: 200 },
+      loop_detection: {
+        enabled: true,
+        max_calls_per_tool: 50,
+        max_total_calls: 200,
+      },
       boundary_policy: { universal_gotchas: false },
       proxy: { enabled: false, port: 4444 },
-      secret_detection: { enabled: true, redact: true, redact_in_archive: true },
+      secret_detection: {
+        enabled: true,
+        redact: true,
+        redact_in_archive: true,
+      },
     });
 
     expect(filtered).toEqual({
@@ -52,8 +61,34 @@ describe("lean-ctx v3.9.20 compatibility", () => {
 
 describe("compression defaults", () => {
   test("uses the lite baseline", () => {
-    const compression = LEANCTX_SCHEMA.find((entry) => entry.key === "compression_level");
+    const compression = LEANCTX_SCHEMA.find(
+      (entry) => entry.key === "compression_level",
+    );
 
     expect(compression?.default).toBe("lite");
   });
+});
+
+test("Admin schema exposes only manageable baseline keys", () => {
+  expect(LEANCTX_SCHEMA.map((entry) => entry.key)).toEqual([
+    "compression_level",
+    "permission_inheritance",
+    "shell_allowlist_extra",
+    "graph_index_max_files",
+    "savings_footer",
+    "secret_detection.enabled",
+    "secret_detection.redact",
+  ]);
+});
+
+test("resolves defaults from parsed nested TOML values", () => {
+  const schema = resolveSchemaDefaults({
+    secret_detection: { enabled: false, redact: false },
+  });
+  expect(
+    schema.find((entry) => entry.key === "secret_detection.enabled")?.default,
+  ).toBe(false);
+  expect(
+    schema.find((entry) => entry.key === "secret_detection.redact")?.default,
+  ).toBe(false);
 });

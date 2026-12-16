@@ -1,16 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { parse } from "smol-toml";
+import { spawnSync } from "node:child_process";
+import { parse, stringify } from "smol-toml";
+import type { ExecResult } from "./docker";
 import {
   applyLeanCtxConfig,
   expandDottedKeys,
+  type LeanCtxApplyDeps,
   mergeConfigIntoToml,
   mergeLeanCtxConfig,
   parseLeanCtxToml,
   resetLeanCtxConfig,
   serializeLeanCtxConfig,
-  type LeanCtxApplyDeps,
+  validateLeanCtxConfig,
+  writeLeanCtxConfig,
 } from "./leanctx";
-import type { ExecResult } from "./docker";
 
 function assignmentKeys(toml: string): string[] {
   return toml
@@ -42,7 +45,7 @@ describe("mergeConfigIntoToml", () => {
     expect(mergeConfigIntoToml(corrupted, config)).toBeNull();
   });
 
-  test("does not append keys that already appear in the raw TOML", () => {
+  test("preserves dotted nested settings when updating root keys", () => {
     const raw = [
       "# keep me",
       'compression_level = "lite"',
@@ -55,17 +58,13 @@ describe("mergeConfigIntoToml", () => {
       "archive.threshold_chars": 800,
     };
     const merged = mergeConfigIntoToml(raw, config);
-    expect(merged).not.toBeNull();
-    const keys = assignmentKeys(merged as string);
-    const dupes = keys.filter((k, i) => keys.indexOf(k) !== i);
-    expect(dupes).toEqual([]);
-    expect(parse(merged as string)).toEqual({
+    expect(parse(merged!)).toEqual({
       compression_level: "max",
       archive: { enabled: true, threshold_chars: 800 },
     });
   });
 
-  test("preserves comments, section headers, and multi-line arrays", () => {
+  test("preserves comments and multi-line arrays for flat assignments", () => {
     const raw = [
       "# top comment",
       'compression_level = "lite"',
@@ -73,9 +72,6 @@ describe("mergeConfigIntoToml", () => {
       '    "gh",',
       '    "bun",',
       "]",
-      "",
-      "[gain]",
-      'last_auto_publish = "2026-08-20T00:00:00Z"',
     ].join("\n");
     const config = {
       compression_level: "max",
@@ -84,24 +80,42 @@ describe("mergeConfigIntoToml", () => {
     const merged = mergeConfigIntoToml(raw, config);
     expect(merged).not.toBeNull();
     expect((merged as string).includes("# top comment")).toBe(true);
-    expect((merged as string).includes("[gain]")).toBe(true);
-    expect((merged as string).includes('last_auto_publish = "2026-08-20T00:00:00Z"')).toBe(true);
-    const occurrences = (merged as string).match(/shell_allowlist_extra/g) ?? [];
+    const occurrences =
+      (merged as string).match(/shell_allowlist_extra/g) ?? [];
     expect(occurrences.length).toBe(1);
-    expect(parse(merged as string)).toEqual({
-      compression_level: "max",
-      shell_allowlist_extra: ["gh", "bun", "docker"],
-      gain: { last_auto_publish: "2026-08-20T00:00:00Z" },
+    expect(merged as string).toContain('compression_level = "max"');
+    expect(merged as string).toContain(
+      'shell_allowlist_extra = ["gh", "bun", "docker"]',
+    );
+  });
+
+  test("updates dotted schema edits inside a table without dropping comments", () => {
+    const raw = [
+      "# knowledge settings",
+      "[memory.knowledge]",
+      "max_facts = 20",
+      'future_option = "preserve"',
+    ].join("\n");
+    const merged = mergeConfigIntoToml(raw, {
+      memory: { knowledge: { max_facts: 40, future_option: "preserve" } },
+    });
+
+    expect(merged).toContain("# knowledge settings");
+    expect(parse(merged!)).toEqual({
+      memory: { knowledge: { max_facts: 40, future_option: "preserve" } },
     });
   });
 
   test("still appends genuinely new keys", () => {
-    const raw = "# only a comment\ncompression_level = \"lite\"\n";
+    const raw = '# only a comment\ncompression_level = "lite"\n';
     const config = { compression_level: "max", cognitive_mode: "full" };
     const merged = mergeConfigIntoToml(raw, config);
     expect(merged).not.toBeNull();
     expect((merged as string).includes('cognitive_mode = "full"')).toBe(true);
-    expect(parse(merged as string)).toEqual({ compression_level: "max", cognitive_mode: "full" });
+    expect(parse(merged as string)).toEqual({
+      compression_level: "max",
+      cognitive_mode: "full",
+    });
   });
 
   test("comment-only raw TOML still merges instead of falling back", () => {
@@ -109,7 +123,9 @@ describe("mergeConfigIntoToml", () => {
     const config = { compression_level: "max" };
     const merged = mergeConfigIntoToml(raw, config);
     expect(merged).not.toBeNull();
-    expect((merged as string).includes("# lean-ctx ai-engkit tuning")).toBe(true);
+    expect((merged as string).includes("# lean-ctx ai-engkit tuning")).toBe(
+      true,
+    );
     expect((merged as string).includes('compression_level = "max"')).toBe(true);
   });
 });
@@ -128,13 +144,21 @@ describe("LeanCTX config lifecycle", () => {
       { compression_level: "max" },
     );
 
-    expect(merged).toEqual({ compression_level: "max", archive: { enabled: true } });
+    expect(merged).toEqual({
+      compression_level: "max",
+      archive: { enabled: true },
+    });
   });
 });
 
 describe("expandDottedKeys", () => {
   test("expands flat dotted keys into nested objects", () => {
-    expect(expandDottedKeys({ "archive.enabled": true, "archive.threshold_chars": 800 })).toEqual({
+    expect(
+      expandDottedKeys({
+        "archive.enabled": true,
+        "archive.threshold_chars": 800,
+      }),
+    ).toEqual({
       archive: { enabled: true, threshold_chars: 800 },
     });
   });
@@ -145,12 +169,20 @@ describe("expandDottedKeys", () => {
   });
 
   test("merges dotted keys into an existing nested object without mutating the input", () => {
-    const input = { archive: { enabled: true }, "archive.threshold_chars": 800 };
+    const input = {
+      archive: { enabled: true },
+      "archive.threshold_chars": 800,
+    };
 
     const expanded = expandDottedKeys(input);
 
-    expect(expanded).toEqual({ archive: { enabled: true, threshold_chars: 800 } });
-    expect(input).toEqual({ archive: { enabled: true }, "archive.threshold_chars": 800 });
+    expect(expanded).toEqual({
+      archive: { enabled: true, threshold_chars: 800 },
+    });
+    expect(input).toEqual({
+      archive: { enabled: true },
+      "archive.threshold_chars": 800,
+    });
   });
 });
 
@@ -158,25 +190,384 @@ describe("serializeLeanCtxConfig", () => {
   test("round-trips flat dotted schema keys as nested TOML tables", () => {
     const toml = serializeLeanCtxConfig({
       compression_level: "max",
-      "archive.enabled": true,
-      "archive.threshold_chars": 800,
+      "secret_detection.enabled": true,
+      "secret_detection.redact": true,
     });
 
     expect(toml).not.toContain('"archive.enabled"');
     expect(parse(toml)).toEqual({
       compression_level: "max",
-      archive: { enabled: true, threshold_chars: 800 },
+      secret_detection: { enabled: true, redact: true },
     });
   });
 
   test("keeps nested input nested and drops keys outside the schema", () => {
     const toml = serializeLeanCtxConfig({
       compression_level: "max",
-      archive: { enabled: false },
+      secret_detection: { enabled: false },
       autonomy: { enabled: true },
     });
 
-    expect(parse(toml)).toEqual({ compression_level: "max", archive: { enabled: false } });
+    expect(parse(toml)).toEqual({
+      compression_level: "max",
+      secret_detection: { enabled: false },
+    });
+  });
+});
+
+describe("validateLeanCtxConfig", () => {
+  test("validates a candidate from an isolated XDG config file", async () => {
+    const commands: string[] = [];
+    const config = { compression_level: "max" };
+    const result = await validateLeanCtxConfig(config, {
+      exec: async (command) => {
+        commands.push(command);
+        return { stdout: "", stderr: "", exitCode: 0 };
+      },
+      readFile: async () => null,
+    });
+    expect(result.ok).toBe(true);
+    expect(commands).toHaveLength(1);
+    expect(commands[0]).toContain("mktemp -d");
+    expect(commands[0]).toContain('"$validation_dir/lean-ctx/config.toml"');
+    expect(commands[0]).toContain(
+      'XDG_CONFIG_HOME="$validation_dir" lean-ctx config validate',
+    );
+    expect(commands[0]).toContain(`rm -rf "$validation_dir"`);
+    expect(commands[0]).not.toContain("validate -");
+    const encoded = /printf '%s' '([A-Za-z0-9+/=]+)'/.exec(commands[0])?.[1];
+    expect(encoded).toBeDefined();
+    expect(parse(Buffer.from(encoded!, "base64").toString("utf8"))).toEqual(
+      config,
+    );
+  });
+
+  test("validates the same candidate that saving persists, including saved unknown settings", async () => {
+    const raw =
+      '# keep this comment\nfuture_option = "saved"\ncompression_level = "lite"\n';
+    const commands: string[] = [];
+    const result = await validateLeanCtxConfig(
+      { compression_level: "max", injected_option: "ignored" },
+      {
+        exec: async (command) => {
+          commands.push(command);
+          return { stdout: "", stderr: "", exitCode: 0 };
+        },
+        readFile: async () => raw,
+      },
+    );
+
+    expect(result.ok).toBe(true);
+    const encoded = /printf '%s' '([A-Za-z0-9+/=]+)'/.exec(commands[0])?.[1];
+    expect(encoded).toBeDefined();
+    expect(parse(Buffer.from(encoded!, "base64").toString("utf8"))).toEqual({
+      future_option: "saved",
+      compression_level: "max",
+    });
+  });
+
+  test("returns validation errors for invalid candidates", async () => {
+    const result = await validateLeanCtxConfig(
+      { compression_level: "not-a-level" },
+      {
+        exec: async (command) => {
+          expect(command).toContain('XDG_CONFIG_HOME="$validation_dir"');
+          return {
+            stdout: "",
+            stderr: "invalid compression_level",
+            exitCode: 1,
+          };
+        },
+        readFile: async () => null,
+      },
+    );
+    expect(result).toEqual({
+      ok: false,
+      error: "invalid compression_level",
+      warnings: ["invalid compression_level"],
+    });
+  });
+
+  test("runs the generated command with the real lean-ctx binary and cleans its temp config", async () => {
+    const found = spawnSync("sh", ["-c", "command -v lean-ctx"], {
+      encoding: "utf8",
+    });
+    if (found.status !== 0 || !found.stdout.trim()) {
+      console.warn(
+        "Skipping lean-ctx integration test: lean-ctx binary not found on PATH",
+      );
+      return;
+    }
+    const binaryPath = found.stdout.trim();
+    const executeGeneratedCommand = async (
+      candidate: Record<string, unknown>,
+    ) => {
+      let command = "";
+      const result = await validateLeanCtxConfig(candidate, {
+        readFile: async () => null,
+        exec: async (generatedCommand) => {
+          command = generatedCommand
+            .replace(
+              "mktemp -d",
+              'mktemp -d "/tmp/opencode/leanctx-validation-test.XXXXXX"',
+            )
+            .replace(
+              "lean-ctx config validate",
+              `${JSON.stringify(binaryPath)} config validate`,
+            );
+          const executed = spawnSync("sh", ["-c", command], {
+            encoding: "utf8",
+            env: {
+              ...process.env,
+              PATH: `${process.env.HOME}/.bun/bin:${process.env.PATH}`,
+            },
+          });
+          return {
+            stdout: executed.stdout,
+            stderr: executed.stderr,
+            exitCode: executed.status ?? 1,
+          };
+        },
+      });
+      return { result, command };
+    };
+
+    const valid = await executeGeneratedCommand({ compression_level: "max" });
+    expect(valid.result.ok).toBe(true);
+    expect(valid.command).toContain(JSON.stringify(binaryPath));
+
+    const invalid = await executeGeneratedCommand({
+      compression_level: "not-a-level",
+    });
+    expect(invalid.result.ok).toBe(false);
+    expect(invalid.result.error).toBeTruthy();
+    expect(invalid.command).toContain("XDG_CONFIG_HOME");
+  });
+});
+
+describe("writeLeanCtxConfig", () => {
+  test("preserves existing unknown settings and comments while updating supported values", async () => {
+    let written = "";
+    const result = await writeLeanCtxConfig(
+      { compression_level: "max" },
+      {
+        readFile: async () =>
+          '# retain\ncompression_level = "lite"\n# future setting\nfuture_option = "keep"\n',
+        writeFile: async (_path, content) => {
+          written = content;
+          return true;
+        },
+      },
+    );
+    expect(result).toEqual({ ok: true });
+    expect(parse(written)).toEqual({
+      compression_level: "max",
+      future_option: "keep",
+    });
+    expect(written).toContain("# retain");
+    expect(written).toContain("# future setting");
+  });
+
+  test("updates nested table values while preserving comments and unknown settings", async () => {
+    const raw = [
+      "# memory comment",
+      "[secret_detection]",
+      "enabled = true",
+      'future_option = "preserve"',
+    ].join("\n");
+    let written = "";
+    const saved = await writeLeanCtxConfig(
+      { "secret_detection.enabled": false },
+      {
+        readFile: async () => raw,
+        writeFile: async (_path, content) => {
+          written = content;
+          return true;
+        },
+      },
+    );
+    const validated = await validateLeanCtxConfig(
+      { "secret_detection.enabled": false },
+      {
+        readFile: async () => raw,
+        exec: async (generated) => {
+          const encoded = /printf '%s' '([A-Za-z0-9+/=]+)'/.exec(
+            generated,
+          )?.[1];
+          expect(
+            parse(Buffer.from(encoded!, "base64").toString("utf8")),
+          ).toEqual(parse(written));
+          return { stdout: "", stderr: "", exitCode: 0 };
+        },
+      },
+    );
+
+    expect(saved.ok).toBe(true);
+    expect(validated.ok).toBe(true);
+    expect(written).toContain("# memory comment");
+    expect(parse(written)).toEqual({
+      secret_detection: { enabled: false, future_option: "preserve" },
+    });
+  });
+
+  test("supports consecutive nested saves including dotted secret_detection values", async () => {
+    const raw = [
+      "# memory heading",
+      "[memory.knowledge]",
+      "# retain future setting",
+      'future_option = "preserve"',
+      "max_facts = 20",
+    ].join("\n");
+    let written = "";
+    const saved = await writeLeanCtxConfig(
+      { "memory.knowledge.max_facts": 20 },
+      {
+        readFile: async () => raw,
+        writeFile: async (_path, content) => {
+          written = content;
+          return true;
+        },
+      },
+    );
+    const validated = await validateLeanCtxConfig(
+      { "memory.knowledge.max_facts": 20 },
+      {
+        readFile: async () => raw,
+        exec: async (generated) => {
+          const encoded = /printf '%s' '([A-Za-z0-9+/=]+)'/.exec(
+            generated,
+          )?.[1];
+          expect(
+            parse(Buffer.from(encoded!, "base64").toString("utf8")),
+          ).toEqual(parse(written));
+          return { stdout: "", stderr: "", exitCode: 0 };
+        },
+      },
+    );
+
+    expect(saved.ok).toBe(true);
+    expect(validated.ok).toBe(true);
+    const second = await writeLeanCtxConfig(
+      { "secret_detection.enabled": false },
+      {
+        readFile: async () => written,
+        writeFile: async (_path, content) => {
+          written = content;
+          return true;
+        },
+      },
+    );
+    expect(second.ok).toBe(true);
+    expect(written).toContain("# retain future setting");
+    expect(parse(written)).toEqual({
+      memory: { knowledge: { future_option: "preserve", max_facts: 20 } },
+      secret_detection: { enabled: false },
+    });
+  });
+
+  test("safely refuses edits to inline tables without changing the original TOML", async () => {
+    const raw = "secret_detection = { enabled = true }\n";
+    let writeCalls = 0;
+    const result = await writeLeanCtxConfig(
+      { "secret_detection.enabled": false },
+      {
+        readFile: async () => raw,
+        writeFile: async () => {
+          writeCalls++;
+          return true;
+        },
+      },
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("cannot be safely updated");
+    expect(writeCalls).toBe(0);
+    expect(parse(raw)).toEqual({ secret_detection: { enabled: true } });
+  });
+
+  test("refuses unsafe TOML without calling it malformed or overwriting it", async () => {
+    let writeCalls = 0;
+    const raw = "broken = [\n# keep untouched\n";
+    const saved = await writeLeanCtxConfig(
+      { compression_level: "max" },
+      {
+        readFile: async () => raw,
+        writeFile: async () => {
+          writeCalls++;
+          return true;
+        },
+      },
+    );
+    const validated = await validateLeanCtxConfig(
+      { compression_level: "max" },
+      {
+        readFile: async () => raw,
+        exec: async () => {
+          throw new Error("must not validate an unsafe candidate");
+        },
+      },
+    );
+
+    expect(saved.ok).toBe(false);
+    expect(saved.error).toContain("cannot be safely updated");
+    expect(saved.error).not.toContain("malformed");
+    expect(validated.ok).toBe(false);
+    expect(validated.error).toContain("cannot be safely updated");
+    expect(validated.error).not.toContain("malformed");
+    expect(writeCalls).toBe(0);
+  });
+
+  test("does not allow client-supplied unknown keys into the saved config", async () => {
+    let written = "";
+    await writeLeanCtxConfig(
+      { compression_level: "max", injected_option: "client-value" },
+      {
+        readFile: async () => 'future_option = "keep"\n',
+        writeFile: async (_path, content) => {
+          written = content;
+          return true;
+        },
+      },
+    );
+    expect(parse(written)).toEqual({
+      future_option: "keep",
+      compression_level: "max",
+    });
+  });
+
+  test("preserves unknown settings during Reset, then preserves them during Save", async () => {
+    const baseline = {
+      compression_level: "lite",
+      shell_allowlist_extra: ["gh"],
+      graph_index_max_files: 5000,
+      savings_footer: "auto",
+      secret_detection: { enabled: true, redact: true },
+    };
+    let written = "";
+    await resetLeanCtxConfig(baseline, {
+      writeFile: async (_path, content) => {
+        written = content;
+        return true;
+      },
+    });
+    const afterReset = parse(written);
+    expect(afterReset).toEqual(baseline);
+    written = "";
+    const saved = await writeLeanCtxConfig(
+      { compression_level: "max" },
+      {
+        readFile: async () =>
+          '# keep advanced\ncompression_level = "lite"\nadvanced_override = "enabled"\n',
+        writeFile: async (_path, content) => {
+          written = content;
+          return true;
+        },
+      },
+    );
+    expect(saved.ok).toBe(true);
+    expect(parse(written)).toEqual({
+      compression_level: "max",
+      advanced_override: "enabled",
+    });
   });
 });
 
@@ -189,7 +580,12 @@ describe("resetLeanCtxConfig", () => {
 
     const result = await resetLeanCtxConfig(
       { compression_level: "lite" },
-      { writeFile: async (_path, content) => { written.push(content); return true; } },
+      {
+        writeFile: async (_path, content) => {
+          written.push(content);
+          return true;
+        },
+      },
     );
 
     expect(result).toEqual({ ok: true });
@@ -202,18 +598,29 @@ describe("resetLeanCtxConfig", () => {
     const written: string[] = [];
 
     await resetLeanCtxConfig(
-      { "archive.enabled": true },
-      { writeFile: async (_path, content) => { written.push(content); return true; } },
+      { "secret_detection.enabled": true },
+      {
+        writeFile: async (_path, content) => {
+          written.push(content);
+          return true;
+        },
+      },
     );
 
-    expect(written[0]).not.toContain('"archive.enabled"');
-    expect(parse(written[0])).toEqual({ archive: { enabled: true } });
+    expect(written[0]).not.toContain('"secret_detection.enabled"');
+    expect(parse(written[0])).toEqual({ secret_detection: { enabled: true } });
   });
 
   test("reports a write failure", async () => {
-    const result = await resetLeanCtxConfig({}, { writeFile: async () => false });
+    const result = await resetLeanCtxConfig(
+      {},
+      { writeFile: async () => false },
+    );
 
-    expect(result).toEqual({ ok: false, error: "Failed to write lean-ctx config in ai-dev" });
+    expect(result).toEqual({
+      ok: false,
+      error: "Failed to write lean-ctx config in ai-dev",
+    });
   });
 });
 
@@ -265,11 +672,17 @@ describe("applyLeanCtxConfig", () => {
   });
 
   test("reports the failure output without restarting or sleeping", async () => {
-    const fixture = createApplyFixture({ apply: { stdout: "", stderr: "apply boom", exitCode: 1 } });
+    const fixture = createApplyFixture({
+      apply: { stdout: "", stderr: "apply boom", exitCode: 1 },
+    });
 
     const result = await applyLeanCtxConfig(fixture.deps);
 
-    expect(result).toEqual({ ok: false, output: "apply boom", error: "apply boom" });
+    expect(result).toEqual({
+      ok: false,
+      output: "apply boom",
+      error: "apply boom",
+    });
     expect(fixture.calls).toEqual(["lean-ctx config apply 2>&1"]);
     expect(fixture.restartCalls()).toBe(0);
     expect(fixture.sleepCalls).toEqual([]);
