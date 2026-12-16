@@ -220,6 +220,11 @@ export async function collectProvidersMeta(deps: ProvidersMetaDeps = REAL_META_D
   // Response-only — never written to provider-keys.json (v2 hands out ids,
   // not secret values). Skipped when no reader is wired or the store is
   // unreachable, keeping legacy V1 behavior byte-for-byte.
+  // Dedup is by credential id AND by label: the V1→V2 migration connects
+  // each registry key with label=note, so a store credential whose label
+  // matches a file row's note is the same key under a different id scheme
+  // (k-… vs cred-…) and is fused into the file row instead of appended.
+  // Without the label match every migrated key shows twice (once per id).
   if (deps.readV2Credentials) {
     let v2map: V2CredentialMap = new Map();
     try {
@@ -234,11 +239,16 @@ export async function collectProvidersMeta(deps: ProvidersMetaDeps = REAL_META_D
         if (!creds || creds.length === 0) continue;
         meta.hasApiKey = true;
         meta.authStoreKeyPresent = true;
-        const seen = new Set(meta.registry.keys.map((k) => k.id));
+        const seenIds = new Set(meta.registry.keys.map((k) => k.id));
+        const fusedLabels = new Set<string>();
+        for (const row of meta.registry.keys) {
+          if (row.note) fusedLabels.add(row.note);
+        }
         const merged = [...meta.registry.keys];
         for (const cred of creds) {
-          if (seen.has(cred.id)) continue;
-          seen.add(cred.id);
+          if (seenIds.has(cred.id)) continue;
+          seenIds.add(cred.id);
+          if (cred.label && fusedLabels.has(cred.label)) continue;
           merged.push({
             id: cred.id,
             masked: cred.label ? `${cred.label} (${cred.id.slice(-4)})` : `cred-${cred.id.slice(-4)}`,

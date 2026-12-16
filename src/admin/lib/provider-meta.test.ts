@@ -245,4 +245,39 @@ describe("collectProvidersMeta", () => {
       expect(go?.authStoreKeyPresent).toBe(false);
     });
   });
+
+  test("fuses v2 credentials whose label matches a file note instead of duplicating", async () => {
+    const seed = JSON.stringify({
+      providers: {
+        "opencode-go": {
+          keys: [
+            { id: "k1", value: "sk-file-key-1234567890", note: "work", createdAt: "2026-01-01T00:00:00.000Z" },
+            { id: "k2", value: "sk-other-key-1234567890", note: "personal", createdAt: "2026-01-01T00:00:00.000Z" },
+          ],
+          activeKeyId: "k1",
+        },
+      },
+    });
+    const v2deps: ProvidersMetaDeps = {
+      ...stubDeps,
+      readV2Credentials: async (): Promise<V2CredentialMap> =>
+        new Map([
+          [
+            "opencode-go",
+            [
+              { id: "cred-aaa", label: "work" },
+              { id: "cred-bbb", label: "unmatched-label" },
+            ],
+          ],
+        ]),
+    };
+    await withRegistry(seed, async () => {
+      const meta = await collectProvidersMeta(v2deps);
+      const go = meta.providers.find((p) => p.name === "opencode-go");
+      // k1 fused with cred-aaa (same key, label==note); cred-bbb appended.
+      expect(go?.registry.keyCount).toBe(3);
+      expect(go?.registry.keys.map((k) => k.id)).toEqual(["k1", "k2", "cred-bbb"]);
+      expect(go?.registry.activeKeyId).toBe("k1");
+    });
+  });
 });
