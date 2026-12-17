@@ -44,6 +44,9 @@ Hardened `test/test-v2-admin-integration.sh`:
   `docker exec` reading `.env.v2` (V2) / `.env` (V1, per `OMO_ENABLED`) >
   container env; empty result fails loudly. Ambient `ADMIN_PASSWORD` is
   deliberately **ignored**.
+- Release/test invocations must use `ADMIN_PASSWORD_TEST` for an explicit test
+  override. Setting `ADMIN_PASSWORD` only affects Compose/container environment;
+  it does not override the test script's selected password.
 - Every assertion prints HTTP status + response body on failure
   (`FAIL: login rejected (status=401, body: …)`).
 
@@ -77,6 +80,13 @@ mismatched input; real failures surface with actionable status + body output.
   failed for `opencode-go/muse-spark-1.3-contributor`; successful authentication
   does not imply the complete live smoke passed or establish why the model was
   missing from the catalog.
+- 2026-12-17 release verification: the release command supplied
+  `ADMIN_PASSWORD=testadmin123`, but the live-check script intentionally ignored
+  it and login returned `401 Invalid password`. After the persistent V2 dev
+  Admin password was aligned with the test default, rerunning
+  `./test/test-v2-admin-integration.sh` passed all checks, including the
+  configured-model catalog check. Keep the credential source and test override
+  aligned; do not use `ADMIN_PASSWORD` as the test override.
 
 ## Related Files
 

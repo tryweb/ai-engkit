@@ -24,6 +24,14 @@ This prevents a production/staging shell export from overriding the dev test
 password; Compose will then read the repository `.env` when present, otherwise
 use its documented `testadmin123` fallback.
 
+This only controls Compose/container environment. The persistent Admin data
+volume may already contain `/opt/ai-engkit/.env.v2`, which takes precedence for
+V2 authentication. The live integration script deliberately ignores
+`ADMIN_PASSWORD`; it resolves the persisted password or accepts an explicit
+`ADMIN_PASSWORD_TEST` override. If the persisted credential is not
+`testadmin123`, either align the dev credential deliberately or set
+`ADMIN_PASSWORD_TEST` to the actual test credential without printing it.
+
 ```bash
 unset ADMIN_PASSWORD
 ```
@@ -125,7 +133,8 @@ bash test/test-v2.sh cell2
 bash test/test-v2.sh cell3
 CHAMBER_V2_URL="${BASE_CHAMBER:-http://localhost:8003}" \
 ADMIN_V2_URL="${BASE_ADMIN:-http://localhost:8083}" \
-ADMIN_PASSWORD=testadmin123 bash test/test-v2-admin-integration.sh
+ADMIN_PASSWORD_TEST="${ADMIN_PASSWORD_TEST:-testadmin123}" \
+bash test/test-v2-admin-integration.sh
 
 # === 3. Admin suite — run exactly as CI does ===
 # build-v2 runs the plain form inside the image. test-v2 runs in the Compose
