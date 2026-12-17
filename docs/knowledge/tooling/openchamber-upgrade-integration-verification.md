@@ -21,9 +21,11 @@ An upgrade can build successfully while breaking one of the local contracts:
 
 Run this procedure for every OpenChamber upgrade:
 
-1. **Change one pin.** Update `ARG OPENCHAMBER_VERSION` in `Dockerfile`; do not
-   update unrelated dependencies in the same change. On the V2 line the pin
-   lives in the `docker-compose.v2.dev.yml` build args, not in `Dockerfile`.
+1. **Change the pin in the Dockerfile.** Update `ARG OPENCHAMBER_VERSION` in
+   `Dockerfile`; this is the single source of truth on both release lines. On
+   V2, `docker-compose.v2.dev.yml` forwards bare build-arg keys and must not
+   define duplicate version defaults. Prefer one package change per upgrade
+   unless the update request explicitly includes other packages.
 1b. **Register the new version with the update guard.** `scripts/patch-openchamber-update-guard.py`
    is fail-closed: `VERSION_PATCHES` lists every supported OpenChamber version
    and the build dies at step 18/49 with

@@ -493,6 +493,13 @@ VERSION_PATCHES: dict[str, tuple[Patch, ...]] = {
     # identical. The 2.10.0 -> 2.10.1 drift sits outside the anchors
     # (dispatch-results additions, heavy-runs removals, rebuilt dist assets).
     "2.10.1": PATCHES_V2_8_0,
+    # 2.10.2 retains the v2.8 source shape. Verified against the published
+    # @openchamber/web@2.10.2 tarball (sha256
+    # 0f5016cc947fca279423bb2b4f8ce32d30057bf2fc17aaeb5cd3d16168b7cd0d)
+    # with the module's own check_version/classify: all three guarded anchors
+    # are unique and classify as apply. OpenChamber requires OpenCode 2.x,
+    # satisfied by the pinned CLI 2.5.1. Anchor drift remains fail-closed.
+    "2.10.2": PATCHES_V2_8_0,
 }
 
 
