@@ -1,6 +1,27 @@
 ## [Unreleased]
 
 
+## [2.1.6] - 2026-12-17
+
+### Added
+- Extend the OpenChamber update-guard allowlist to 2.10.2 after verifying all three anchors against the published package.
+
+### Fixed
+- Retry transient provider snapshots during agent-model verification.
+- Simplify LeanCTX configuration controls.
+- Prevent throwing upgrade subscribers from interrupting the upgrade state machine.
+
+### Changed
+- Upgrade OpenChamber from 2.10.1 to 2.10.2.
+- Upgrade GitHub CLI from 2.107.0 to 2.108.0.
+- Upgrade lean-ctx from 3.12.20 to 3.12.21.
+
+### Tests
+- Fix the LeanCTX evaluation fixture's spread typing.
+
+### Documentation
+- Record LeanCTX configuration and V2 Admin credential precedence, including the `ADMIN_PASSWORD_TEST` live-check override.
+
 ## [2.1.5] - 2026-12-16
 
 ### Added
@@ -2856,7 +2877,7 @@
 
 ## Format
 
-[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.1.5...HEAD
+[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.1.6...HEAD
 [0.3.0]: https://github.com/tryweb/ai-engkit/releases/tag/v0.3.0
 [0.3.3]: https://github.com/tryweb/ai-engkit/compare/v0.3.0...v0.3.3
 [0.5.0]: https://github.com/tryweb/ai-engkit/compare/v0.3.3...v0.5.0
@@ -3082,5 +3103,6 @@
 [2.1.1]: https://github.com/tryweb/ai-engkit/compare/v2.1.0...v2.1.1
 [2.1.2]: https://github.com/tryweb/ai-engkit/compare/v2.1.1...v2.1.2
 [2.1.3]: https://github.com/tryweb/ai-engkit/compare/v2.1.2...v2.1.3
+[2.1.6]: https://github.com/tryweb/ai-engkit/compare/v2.1.5...v2.1.6
 [2.1.5]: https://github.com/tryweb/ai-engkit/compare/v2.1.4...v2.1.5
 [2.1.4]: https://github.com/tryweb/ai-engkit/compare/v2.1.3...v2.1.4
