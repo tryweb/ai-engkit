@@ -80,6 +80,33 @@ export function chainChangeLine(agent: string, oldChain: readonly string[], newC
 export function createAgentModelsLib(deps: AgentModelsDeps = REAL_DEPS) {
   const live = createAgentModelLiveClient(deps);
 
+  // Readiness can run right after a managed restart before the server has
+  // finished loading providers; retry briefly instead of a false "not connected".
+  const VERIFY_PROVIDER_ATTEMPTS = 4;
+  const VERIFY_PROVIDER_RETRY_DELAY_MS = 500;
+
+  async function fetchConnectedProvidersWithRetry(
+    password: string,
+    isConnected: (connected: readonly string[]) => boolean,
+    isAborted: () => boolean,
+  ): Promise<readonly string[]> {
+    let connected = (await live.fetchProviderSnapshot(password)).connectedProviders;
+    for (let attempt = 1; attempt < VERIFY_PROVIDER_ATTEMPTS; attempt++) {
+      if (isConnected(connected) || isAborted()) return connected;
+      await new Promise((resolve) => setTimeout(resolve, VERIFY_PROVIDER_RETRY_DELAY_MS));
+      if (isAborted()) return connected;
+      connected = (await live.fetchProviderSnapshot(password)).connectedProviders;
+    }
+    return connected;
+  }
+
+  function chainHasConnectedProvider(entries: readonly FallbackModelEntry[], connected: readonly string[]): boolean {
+    return entries.some((entry) => {
+      const parsed = parseModelReference(entry.model);
+      return parsed !== null && connected.includes(parsed.providerID);
+    });
+  }
+
   /** Old chains from a `snapshotRoutingConfig` file pair (snapR:snapO). */
   async function snapshotOldChains(snapshotFile: string | null): Promise<ReadonlyMap<string, readonly string[]>> {
     const out = new Map<string, readonly string[]>();
@@ -175,12 +202,12 @@ export function createAgentModelsLib(deps: AgentModelsDeps = REAL_DEPS) {
       if (isAborted()) {
         return { ok: false, status: "unverified", error: "Apply timed out after 180 seconds; the configuration was written but readiness verification did not complete. Try again or check managed OpenCode health." };
       }
-      const providerSnapshotV2 = await live.fetchProviderSnapshot(password);
-      if (!providerSnapshotV2.connectedProviders.includes(parsedV2.providerID)) {
-        return { ok: false, status: "unverified", error: `provider ${parsedV2.providerID} is not connected` };
-      }
+      const connectedProvidersV2 = await fetchConnectedProvidersWithRetry(password, (connected) => connected.includes(parsedV2.providerID), isAborted);
       if (isAborted()) {
         return { ok: false, status: "unverified", error: "Apply timed out after 180 seconds; the configuration was written but readiness verification did not complete. Try again or check managed OpenCode health." };
+      }
+      if (!connectedProvidersV2.includes(parsedV2.providerID)) {
+        return { ok: false, status: "unverified", error: `provider ${parsedV2.providerID} is not connected` };
       }
       const resolvedMapV2 = await live.fetchResolvedAgentModels(password);
       const resolvedV2 = resolvedMapV2?.get(agent)
@@ -204,16 +231,12 @@ export function createAgentModelsLib(deps: AgentModelsDeps = REAL_DEPS) {
       if (isAborted()) {
         return { ok: false, status: "unverified", error: "Apply timed out after 300 seconds; the configuration was written but verification did not complete. Check provider quota and try again." };
       }
-      const providerSnapshotV2 = await live.fetchProviderSnapshot(password);
-      const connectedProviders = new Set(providerSnapshotV2.connectedProviders);
-      if (!entries.some((entry) => {
-        const parsed = parseModelReference(entry.model);
-        return parsed !== null && connectedProviders.has(parsed.providerID);
-      })) {
-        return { ok: false, status: "unverified", error: "no configured chain provider is connected" };
-      }
+      const connectedProvidersV2 = await fetchConnectedProvidersWithRetry(password, (connected) => chainHasConnectedProvider(entries, connected), isAborted);
       if (isAborted()) {
         return { ok: false, status: "unverified", error: "Apply timed out after 300 seconds; the configuration was written but verification did not complete. Check provider quota and try again." };
+      }
+      if (!chainHasConnectedProvider(entries, connectedProvidersV2)) {
+        return { ok: false, status: "unverified", error: "no configured chain provider is connected" };
       }
       const resolvedMapV2 = await live.fetchResolvedAgentModels(password);
       const resolvedV2 = resolvedMapV2?.get(agent)

@@ -11,9 +11,11 @@ function fixture(options: {
   fail?: "snapshot" | "write" | "restore" | "agents";
   restartFails?: boolean;
   providerDelayMs?: number;
+  providerEmptyCalls?: number;
 } = {}) {
   const calls: string[] = [];
   let restarts = 0;
+  let providerCalls = 0;
   const model = options.assigned === undefined ? "openai/assigned" : options.assigned;
   const deps: AgentModelsDeps = {
     exec: async (command) => {
@@ -25,7 +27,8 @@ function fixture(options: {
       if (command.includes("routing.json")) return result("", options.fail === "write" ? 1 : 0);
       if (command.includes("/api/provider")) {
         if (options.providerDelayMs) await Bun.sleep(options.providerDelayMs);
-        return result(JSON.stringify({ data: (options.connected ?? ["openai"]).map((id) => ({ id })) }));
+        const ids = providerCalls++ < (options.providerEmptyCalls ?? 0) ? [] : (options.connected ?? ["openai"]);
+        return result(JSON.stringify({ data: ids.map((id) => ({ id })) }));
       }
       if (command.includes("/api/model")) return result(JSON.stringify({ data: [{ id: "primary", providerID: "openai", enabled: true, status: "active" }] }));
       if (command.includes("/api/agent")) {
@@ -92,6 +95,15 @@ describe("V2 apply and verification", () => {
     expect(ctx.restarts).toBe(1);
     expect(ctx.calls.some((c) => c.includes("/api/session"))).toBe(false);
     expect(ctx.calls.some((c) => c.includes(".omo"))).toBe(false);
+  });
+
+  test.each(["readiness", "inference"] as const)("%s retries provider snapshot while managed OpenCode finishes loading", async (verification) => {
+    const ctx = fixture({ providerEmptyCalls: 1 });
+    expect(await ctx.lib.applyAndVerify("librarian", entries, verification)).toMatchObject({
+      ok: true,
+      status: verification === "readiness" ? "configured" : "verified",
+    });
+    expect(ctx.calls.filter((c) => c.includes("/api/provider"))).toHaveLength(2);
   });
 
   test("native writes mirror the routing head into opencode.json", async () => {
@@ -161,6 +173,7 @@ describe("V2 apply and verification", () => {
     const ctx = fixture({ connected: [] });
     expect(await ctx.lib.applyAndVerify("librarian", entries, "inference")).toMatchObject({ ok: false, status: "unverified" });
     expect(ctx.calls.some((c) => c.includes("/api/session"))).toBe(false);
+    expect(ctx.calls.filter((c) => c.includes("/api/provider"))).toHaveLength(4);
   });
 
   test.each(["readiness", "inference"] as const)("%s timeout clears its timer and stops further verification", async (verification) => {
