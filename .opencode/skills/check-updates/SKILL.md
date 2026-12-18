@@ -8,6 +8,11 @@ description: Check upstream versions, update Dockerfile pins, build, test, and c
 One-shot workflow: check pinned versions against upstream, apply updates to Dockerfile,
 rebuild the image, run integration tests, and commit.
 
+For impact analysis or compatibility assessment of core dependencies such as
+OpenCode, OpenChamber, or lean-ctx, use `evaluate-core-upgrade` first. Its
+research, isolated dev-validation, and implementation authorization gates apply
+before handing an approved upgrade to this workflow.
+
 ## Triggers
 
 - "Check for upstream updates"

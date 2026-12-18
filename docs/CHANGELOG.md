@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Changed
+- Upgrade OpenCode CLI from 2.5.1 to 2.6.3.
+- Upgrade Playwright from 1.66.0 to 1.66.1 and Playwright MCP from 0.0.87 to 0.0.88.
+- Upgrade lean-ctx from 3.12.21 to 3.12.23.
 
 ## [2.1.6] - 2026-12-17
 
