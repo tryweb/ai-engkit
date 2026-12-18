@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+
+## [2.1.7] - 2026-12-18
+
+### Added
+- Add the project-local core dependency upgrade evaluation skill.
+
 ### Changed
 - Upgrade OpenCode CLI from 2.5.1 to 2.6.3.
 - Upgrade Playwright from 1.66.0 to 1.66.1 and Playwright MCP from 0.0.87 to 0.0.88.
@@ -2881,7 +2887,8 @@
 
 ## Format
 
-[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.1.6...HEAD
+[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v2.1.7...HEAD
+[2.1.7]: https://github.com/tryweb/ai-engkit/compare/v2.1.6...v2.1.7
 [0.3.0]: https://github.com/tryweb/ai-engkit/releases/tag/v0.3.0
 [0.3.3]: https://github.com/tryweb/ai-engkit/compare/v0.3.0...v0.3.3
 [0.5.0]: https://github.com/tryweb/ai-engkit/compare/v0.3.3...v0.5.0
