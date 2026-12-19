@@ -1,9 +1,19 @@
 ## [Unreleased]
 
+
+## [1.28.1] - 2026-12-19
+
 ### Changed
 - `upgrade.sh --to-v2` now targets the separate V2 repository (`tryweb/ai-engkit-v2`): image `ghcr.io/tryweb/ai-engkit-v2:latest`, compose and `upgrade-v2.sh` fetched from its `main` branch. Legacy `ghcr.io/tryweb/ai-engkit:<pin>` target overrides are rewritten to the new repository (`:v2` becomes `:latest`). The switched pair still lands as `docker-compose.v2.yml` + `.env.v2` beside the untouched V1 files, so the rollback contract and the SOP commands are unchanged
 - A stale pre-split `docker-compose.v2.yml` (old image or standard-name binds) is refreshed from the new repository during the switch, and a leftover old-series `AI_ENGKIT_VERSION` pin in `.env.v2` is migrated to `latest`
 - Credential migration now relabels credentials that the auth.json import already placed in the V2 store (generic "API key" label) to their V1 registry note via `credential.update`, instead of skipping them silently — the active credential stays identifiable in the Admin/OpenChamber UI after the switch
+- Upgrade Docker Engine from 29.10.1 to 29.10.2.
+- Upgrade Playwright from 1.65.2 to 1.66.1.
+- Upgrade @playwright/mcp from 0.0.86 to 0.0.88.
+- Upgrade GitHub CLI from 2.106.1 to 2.108.0.
+- Upgrade GitLab CLI from 1.135.0 to 1.140.0.
+- Upgrade Marksman from 2026-02-08 to 2026-12-18.
+- Upgrade lean-ctx from 3.12.14 to 3.12.24.
 
 ## [1.28.0] - 2026-12-09
 
@@ -2616,7 +2626,7 @@
 
 ## Format
 
-[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v1.26.5...HEAD
+[Unreleased]: https://github.com/tryweb/ai-engkit/compare/v1.28.1...HEAD
 [0.3.0]: https://github.com/tryweb/ai-engkit/releases/tag/v0.3.0
 [0.3.3]: https://github.com/tryweb/ai-engkit/compare/v0.3.0...v0.3.3
 [0.5.0]: https://github.com/tryweb/ai-engkit/compare/v0.3.3...v0.5.0
@@ -2829,3 +2839,6 @@
 [1.26.3]: https://github.com/tryweb/ai-engkit/compare/v1.26.2...v1.26.3
 [1.26.4]: https://github.com/tryweb/ai-engkit/compare/v1.26.3...v1.26.4
 [1.26.5]: https://github.com/tryweb/ai-engkit/compare/v1.26.4...v1.26.5
+[1.27.0]: https://github.com/tryweb/ai-engkit/compare/v1.26.5...v1.27.0
+[1.28.0]: https://github.com/tryweb/ai-engkit/compare/v1.27.0...v1.28.0
+[1.28.1]: https://github.com/tryweb/ai-engkit/compare/v1.28.0...v1.28.1
