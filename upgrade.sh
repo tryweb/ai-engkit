@@ -1353,12 +1353,15 @@ v2_wait_healthy() {    local i admin_port chamber_port
 # Every API key in the V1 registry (provider-keys.json) is connected via
 # `opencode api integration.connect.key` inside the new ai-dev, so the Admin
 # UI keeps offering the same switchable set; the previously active key is
-# re-activated. OAuth entries cannot migrate non-interactively and are
-# reported for manual reconnection. Best-effort: warns, never fails.
+# re-activated. A key the auth.json import already placed in the store is
+# not connected twice — its generic "API key" label is relabeled to the
+# registry note instead (credential.update), so the active credential stays
+# identifiable in the UI. OAuth entries cannot migrate non-interactively
+# and are reported for manual reconnection. Best-effort: warns, never fails.
 v2_migrate_credentials() {
     local v2dev reg_tmp auth_tmp py_tmp store_tmp spec new_id
-    local p kid note is_active key
-    local migrated=0 activated=0
+    local p kid note is_active key cred_id cur_label
+    local migrated=0 activated=0 relabeled=0
     v2dev=$(v2_dc ps -q ai-dev 2>/dev/null | head -1 || true)
     [ -n "$v2dev" ] || { info "V2 ai-dev not found; skipping credential migration"; return 0; }
     reg_tmp="$(mktemp)"; auth_tmp="$(mktemp)"; py_tmp="$(mktemp)"; store_tmp="$(mktemp)"
@@ -1401,14 +1404,14 @@ if isinstance(auth, dict):
     for _p, _e in auth.items():
         if isinstance(_e, dict) and isinstance(_e.get('key'), str):
             active[_p] = _e['key']
-present = set()
+present = {}
 if isinstance(store, dict):
     for _c in store.get('data', []):
         if not isinstance(_c, dict):
             continue
         _v = _c.get('value')
         if isinstance(_v, dict) and isinstance(_v.get('key'), str):
-            present.add((_c.get('integrationID'), _v['key']))
+            present[(_c.get('integrationID'), _v['key'])] = (str(_c.get('id', '')), str(_c.get('label') or '').replace('"', ''))
 provs = reg.get('providers', {}) if isinstance(reg, dict) else {}
 for _p, _pd in provs.items():
     _keys = _pd.get('keys', []) if isinstance(_pd, dict) else []
@@ -1420,11 +1423,10 @@ for _p, _pd in provs.items():
         _v = _k.get('value')
         if not isinstance(_v, str) or not _v:
             continue
-        if (_p, _v) in present:
-            continue
+        _cid, _clab = present.get((_p, _v), ('', ''))
         _is = '1' if active.get(_p) == _v else '0'
         _note = str(_k.get('note') or '').replace('"', '')
-        sys.stdout.write(_p + '\x1f' + str(_k.get('id', '')) + '\x1f' + _note + '\x1f' + _is + '\x1f' + _v + '\n')
+        sys.stdout.write(_p + '\x1f' + str(_k.get('id', '')) + '\x1f' + _note + '\x1f' + _is + '\x1f' + _v + '\x1f' + _cid + '\x1f' + _clab + '\n')
 PYEOF
     spec=$(MIG_REG="$(basename "$reg_tmp")" MIG_AUTH="$(basename "$auth_tmp")" MIG_STORE="$(basename "$store_tmp")" docker run --rm --user "$(id -u):$(id -g)" -e MIG_REG -e MIG_AUTH -e MIG_STORE -v "$(dirname "$py_tmp"):/t:ro" -v "$(dirname "$reg_tmp"):/r:ro" -v "$(dirname "$auth_tmp"):/a:ro" -v "$(dirname "$store_tmp"):/s:ro" --entrypoint python3 "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit-v2:latest}" /t/"$(basename "$py_tmp")" 2>/dev/null || true)
     rm -f "$py_tmp"
@@ -1437,8 +1439,24 @@ PYEOF
     for pass in 0 1; do
         while IFS= read -r line; do
             [ -n "$line" ] || continue
-            IFS=$'\037' read -r p kid note is_active key _rest <<< "$line"
+            IFS=$'\037' read -r p kid note is_active key cred_id cur_label _rest <<< "$line"
             [ -n "$key" ] || continue
+            if [ -n "$cred_id" ]; then
+                # Already in the store (typically imported from auth.json at
+                # DB migration with the generic "API key" label): never
+                # connect a duplicate — just adopt the registry note as its
+                # label so the UI shows which key this credential is.
+                if [ "$pass" = "0" ] && [ "$cur_label" != "$note" ]; then
+                    if docker exec --user 1000:1000 "$v2dev" opencode api credential.update --param "credentialID=$cred_id" -d "{\"label\":\"$note\"}" >/dev/null 2>&1; then
+                        relabeled=$((relabeled + 1))
+                        ok "Relabeled existing ${p} credential to its registry note (${note})"
+                    else
+                        warn "Failed to relabel existing ${p} credential (continuing)"
+                    fi
+                fi
+                unset key
+                continue
+            fi
             if [ "$pass" = "0" ] && [ "$is_active" = "1" ]; then continue; fi
             if [ "$pass" = "1" ] && [ "$is_active" != "1" ]; then continue; fi
             if ! docker exec --user 1000:1000 "$v2dev" opencode api integration.connect.key --param "integrationID=$p" --param location.directory=/home/devuser -d "{\"key\":\"$key\",\"label\":\"$note\"}" >/dev/null 2>&1; then
@@ -1451,7 +1469,7 @@ PYEOF
             if [ "$is_active" = "1" ]; then activated=$((activated + 1)); fi
         done <<< "$spec"
     done
-    ok "Provider API keys migrated to V2 credential store (${migrated} connected, ${activated} active as before)"
+    ok "Provider API keys migrated to V2 credential store (${migrated} connected, ${relabeled} relabeled, ${activated} active as before)"
     fi
     # Repair pass: connecting auto-activates the newest key, so right after a
     # fresh migration another key may hold active. Re-assert the V1 active

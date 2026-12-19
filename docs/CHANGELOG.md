@@ -3,6 +3,7 @@
 ### Changed
 - `upgrade.sh --to-v2` now targets the separate V2 repository (`tryweb/ai-engkit-v2`): image `ghcr.io/tryweb/ai-engkit-v2:latest`, compose and `upgrade-v2.sh` fetched from its `main` branch. Legacy `ghcr.io/tryweb/ai-engkit:<pin>` target overrides are rewritten to the new repository (`:v2` becomes `:latest`). The switched pair still lands as `docker-compose.v2.yml` + `.env.v2` beside the untouched V1 files, so the rollback contract and the SOP commands are unchanged
 - A stale pre-split `docker-compose.v2.yml` (old image or standard-name binds) is refreshed from the new repository during the switch, and a leftover old-series `AI_ENGKIT_VERSION` pin in `.env.v2` is migrated to `latest`
+- Credential migration now relabels credentials that the auth.json import already placed in the V2 store (generic "API key" label) to their V1 registry note via `credential.update`, instead of skipping them silently — the active credential stays identifiable in the Admin/OpenChamber UI after the switch
 
 ## [1.28.0] - 2026-12-09
 

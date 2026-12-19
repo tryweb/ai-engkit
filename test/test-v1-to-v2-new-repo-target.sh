@@ -69,6 +69,10 @@ grep -Fq 'download "${V2_LINE_URL}/upgrade-v2.sh"' "$UPGRADE" \
   && pass "v2_fetch_cli seeds upgrade-v2.sh from the new repository" \
   || fail "v2_fetch_cli does not fetch upgrade-v2.sh via V2_LINE_URL"
 
+grep -Fq 'opencode api credential.update' "$UPGRADE" \
+  && pass "credential migration relabels auth-imported credentials to their registry note" \
+  || fail "credential migration does not relabel imported credentials (credential.update missing)"
+
 # --- v2_normalize_image_ref ---------------------------------------------------
 normalize_case() {
   local label="$1" input="$2" expected="$3" actual
