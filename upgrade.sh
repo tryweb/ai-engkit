@@ -4,6 +4,14 @@ set -euo pipefail
 REPO_URL="https://raw.githubusercontent.com/tryweb/ai-engkit/main"
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 
+# V1->V2 switch target (--to-v2 only): the V2 line lives in its own
+# repository/image since the split (tryweb/ai-engkit-v2, :latest channel);
+# V1's own assets above stay on tryweb/ai-engkit (main). Operators may
+# override with a formal v2.x.y tag on the new image; legacy
+# ghcr.io/tryweb/ai-engkit:<pin> refs are rewritten by
+# v2_normalize_image_ref() before any use.
+V2_IMAGE_REF="${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit-v2:latest}"
+
 # ──────────────────────────────────────────────────────────
 # Color helpers (disabled if not terminal)
 # ──────────────────────────────────────────────────────────
@@ -138,7 +146,7 @@ db_snapshot_to() {
     docker volume inspect "$vol" >/dev/null 2>&1 || return 1
     docker volume create "$scratch" >/dev/null 2>&1 || return 1
     if docker run --rm -v "${vol}:/s:ro" -v "${scratch}:/d" alpine sh -c "cp /s/opencode.db /d/opencode.db && cp /s/opencode.db-wal /d/opencode.db-wal 2>/dev/null; cp /s/opencode.db-shm /d/opencode.db-shm 2>/dev/null; true" >/dev/null 2>&1 \
-        && docker run --rm --user "$(id -u):$(id -g)" --entrypoint sqlite3 -v "${scratch}:/d" -v "$(cd "$(dirname "$dest")" && pwd):/o" "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" /d/opencode.db ".backup '/o/${db_tmp}'" >/dev/null 2>&1 \
+        && docker run --rm --user "$(id -u):$(id -g)" --entrypoint sqlite3 -v "${scratch}:/d" -v "$(cd "$(dirname "$dest")" && pwd):/o" "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit-v2:latest}" /d/opencode.db ".backup '/o/${db_tmp}'" >/dev/null 2>&1 \
         && [ -s "$(dirname "$dest")/${db_tmp}" ] \
         && cp "$(dirname "$dest")/${db_tmp}" "$dest" && rm -f "$(dirname "$dest")/${db_tmp}"; then
         chmod 600 "$dest"
@@ -994,7 +1002,7 @@ check_v2_target() {
     dev_ref="${dev_ref:-ai-engkit}"
 
     # 1) V2 image must be pullable before anything is touched.
-    local v2_ref="${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}"
+    local v2_ref="${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit-v2:latest}"
     if docker manifest inspect "$v2_ref" >/dev/null 2>&1; then
         ok "V2 image reachable (${v2_ref})"
     else
@@ -1034,7 +1042,7 @@ check_v2_target() {
     # image (ships sqlite3) for the volume-based fallback.
     if docker exec "$dev_ref" which sqlite3 >/dev/null 2>&1; then
         ok "sqlite3 available in ai-dev (db snapshot will run)"
-    elif docker manifest inspect "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" >/dev/null 2>&1; then
+    elif docker manifest inspect "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit-v2:latest}" >/dev/null 2>&1; then
         ok "sqlite3 missing in ai-dev; helper-image snapshot fallback available"
     else
         warn "sqlite3 missing in ai-dev and helper image unreachable; opencode.db snapshot will be skipped"
@@ -1064,7 +1072,12 @@ check_v2_target() {
 V2_COMPOSE_FILE="docker-compose.v2.yml"
 V2_ENV_FILE=".env.v2"
 V2_PROJECT="v2"
-V2_LINE_URL="https://raw.githubusercontent.com/tryweb/ai-engkit/v2"
+# The V2 line ships from its own repository (main branch). Its compose asset
+# uses the standard name there; in a migrated dual-layout directory the V2
+# pair keeps the .v2 names (the V1 rollback contract), so the downloaded
+# base is bind-transformed to the .v2 sources (v2_transform_compose_binds).
+V2_LINE_URL="https://raw.githubusercontent.com/tryweb/ai-engkit-v2/main"
+V2_UPSTREAM_COMPOSE_FILE="docker-compose.yml"
 # Source volume prefix (default: the live V1 `ai-engkit_*` set). Overridable
 # for validating the switch against an isolated V1 copy (e.g. v1mig2_*).
 V1_VOL_PREFIX="${V1_VOL_PREFIX:-ai-engkit}"
@@ -1073,17 +1086,87 @@ V1_VOL_PREFIX="${V1_VOL_PREFIX:-ai-engkit}"
 # behind: V2 reseeds caches and no longer mounts omo-config).
 V2_COPY_VOLUMES="opencode-config lean-ctx-data lean-ctx-state lean-ctx-config openchamber-data git-config ssh-keys gh-config glab-config"
 
+# Rewrite a legacy V2 target onto the new repository before any use:
+# ghcr.io/tryweb/ai-engkit:<pin> becomes ghcr.io/tryweb/ai-engkit-v2:<pin>
+# (the :v2 channel becomes :latest, the new repository's stable channel).
+# The trailing colon in the old-repo pattern deliberately excludes the
+# -v2 repository. Idempotent; safe to call more than once.
+v2_normalize_image_ref() {
+    local tag
+    case "${V2_IMAGE_REF}" in
+        ghcr.io/tryweb/ai-engkit:*)
+            tag="${V2_IMAGE_REF##*:}"
+            [ "$tag" = "v2" ] && tag="latest"
+            warn "V2 target ${V2_IMAGE_REF} uses the old repository; rewriting to ghcr.io/tryweb/ai-engkit-v2:${tag}"
+            V2_IMAGE_REF="ghcr.io/tryweb/ai-engkit-v2:${tag}"
+            ;;
+        ghcr.io/tryweb/ai-engkit-v2:v2)
+            warn "V2 channel :v2 is :latest in the new repository; using latest"
+            V2_IMAGE_REF="ghcr.io/tryweb/ai-engkit-v2:latest"
+            ;;
+    esac
+    export V2_IMAGE_REF
+}
+
+# Rewrite the bind/env sources of an upstream (standard-name) V2 compose
+# base in place ($1) to the .v2 source names used in this dual-layout
+# directory. Only host-side sources change; in-container targets
+# (/opt/ai-engkit/.env, /opt/ai-engkit/compose.yml) stay as upstream
+# defines them. Mirrors transform_compose_binds_for_dual_layout in the
+# new repository's upgrade-v2.sh — keep the two in sync.
+v2_transform_compose_binds() {
+    local target="$1" tmp
+    tmp=$(mktemp) || return 1
+    if sed \
+        -e 's|^\([[:space:]]*- path:[[:space:]]*\)\.env$|\1.env.v2|' \
+        -e 's|^\([[:space:]]*- \)\./\.env:/opt/ai-engkit/\.env:|\1./.env.v2:/opt/ai-engkit/.env:|' \
+        -e 's|^\([[:space:]]*- \)\./docker-compose\.yml:/opt/ai-engkit/compose\.yml:|\1./docker-compose.v2.yml:/opt/ai-engkit/compose.yml:|' \
+        "$target" > "$tmp" && cat "$tmp" > "$target"; then
+        rm -f "$tmp"
+        return 0
+    fi
+    rm -f "$tmp"
+    return 1
+}
+
 v2_prepare_files() {
     header "V1→V2: Preparing V2 Files"
-    if [ ! -f "$V2_COMPOSE_FILE" ]; then
-        info "Fetching ${V2_COMPOSE_FILE} from the v2 line..."
-        download "${V2_LINE_URL}/${V2_COMPOSE_FILE}" "${V2_COMPOSE_FILE}.new" \
-            && [ -s "${V2_COMPOSE_FILE}.new" ] \
-            && mv "${V2_COMPOSE_FILE}.new" "$V2_COMPOSE_FILE" \
-            || { rm -f "${V2_COMPOSE_FILE}.new"; fail "Failed to download ${V2_COMPOSE_FILE}"; }
+    v2_normalize_image_ref
+    local v2_compose_stale=0 v2_compose_old_image=0
+    if [ -f "$V2_COMPOSE_FILE" ]; then
+        if grep -Eq '^[[:space:]]*image:[[:space:]]*"?ghcr\.io/tryweb/ai-engkit:' "$V2_COMPOSE_FILE"; then
+            v2_compose_stale=1; v2_compose_old_image=1
+        elif grep -Eq '^[[:space:]]*-[[:space:]]+\./\.env:' "$V2_COMPOSE_FILE"; then
+            v2_compose_stale=1
+        else
+            ok "${V2_COMPOSE_FILE} present"
+        fi
+    fi
+    if [ "$v2_compose_stale" = "1" ]; then
+        info "Existing ${V2_COMPOSE_FILE} predates the new V2 repository (old image or standard-name binds); refreshing it from ${V2_LINE_URL}..."
+    fi
+    if [ ! -f "$V2_COMPOSE_FILE" ] || [ "$v2_compose_stale" = "1" ]; then
+        info "Fetching ${V2_UPSTREAM_COMPOSE_FILE} from the new V2 repository..."
+        if ! download "${V2_LINE_URL}/${V2_UPSTREAM_COMPOSE_FILE}" "${V2_COMPOSE_FILE}.new" || [ ! -s "${V2_COMPOSE_FILE}.new" ]; then
+            rm -f "${V2_COMPOSE_FILE}.new"; fail "Failed to download ${V2_UPSTREAM_COMPOSE_FILE} from the new V2 repository"
+        fi
+        if ! v2_transform_compose_binds "${V2_COMPOSE_FILE}.new"; then
+            rm -f "${V2_COMPOSE_FILE}.new"; fail "Failed to transform ${V2_UPSTREAM_COMPOSE_FILE} binds for the dual layout"
+        fi
+        mv "${V2_COMPOSE_FILE}.new" "$V2_COMPOSE_FILE"
         ok "${V2_COMPOSE_FILE} fetched"
-    else
-        ok "${V2_COMPOSE_FILE} present"
+        # A leftover .env.v2 from a pre-split attempt may pin an old-series
+        # tag (e.g. v2.1.1) that the new repository does not publish. When
+        # the compose we just replaced used the old image, migrate that pin
+        # to latest; a new-repository pin on a binds-only refresh is kept.
+        if [ "$v2_compose_old_image" = "1" ] && [ -f "$V2_ENV_FILE" ] \
+            && grep -qE '^[[:space:]]*(export[[:space:]]+)?AI_ENGKIT_VERSION=' "$V2_ENV_FILE"; then
+            sed -i \
+                -e 's|^AI_ENGKIT_VERSION=.*|AI_ENGKIT_VERSION=latest|' \
+                -e 's|^export AI_ENGKIT_VERSION=.*|export AI_ENGKIT_VERSION=latest|' \
+                "$V2_ENV_FILE"
+            warn "Migrated AI_ENGKIT_VERSION in existing ${V2_ENV_FILE} to latest (old-series pins do not exist on the new image)"
+        fi
     fi
     if [ ! -f "$V2_ENV_FILE" ]; then
         info "Generating ${V2_ENV_FILE} from .env..."
@@ -1096,10 +1179,11 @@ v2_prepare_files() {
                 [ -n "$val" ] && echo "${key}=${val}"
             done
             # Pin the V2 version only when the target is a formal release
-            # tag (v2.x.y). A channel ref like :v2 is not a valid configured
-            # version (Admin warns "not in the discovered release list"), so
-            # leave the key out and let compose track the channel default.
-            case "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" in
+            # tag (v2.x.y). A channel ref like :latest is not a valid
+            # configured version (Admin warns "not in the discovered release
+            # list"), so leave the key out and let compose track the channel
+            # default (${AI_ENGKIT_VERSION:-latest} on the new repository).
+            case "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit-v2:latest}" in
                 *:v2.*.*)
                     echo "AI_ENGKIT_VERSION=${V2_IMAGE_REF##*:}" ;;
             esac
@@ -1152,7 +1236,7 @@ v2_prepare_files() {
                     || rm -f ./admin-data-v2/host-maintenance-policy.json.tmp
             fi
         else
-            if docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd)/admin-data-v2:/d" --entrypoint python3 "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" -c "
+            if docker run --rm --user "$(id -u):$(id -g)" -v "$(pwd)/admin-data-v2:/d" --entrypoint python3 "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit-v2:latest}" -c "
 import json
 p = '/d/host-maintenance-policy.json'
 d = json.load(open(p))
@@ -1342,7 +1426,7 @@ for _p, _pd in provs.items():
         _note = str(_k.get('note') or '').replace('"', '')
         sys.stdout.write(_p + '\x1f' + str(_k.get('id', '')) + '\x1f' + _note + '\x1f' + _is + '\x1f' + _v + '\n')
 PYEOF
-    spec=$(MIG_REG="$(basename "$reg_tmp")" MIG_AUTH="$(basename "$auth_tmp")" MIG_STORE="$(basename "$store_tmp")" docker run --rm --user "$(id -u):$(id -g)" -e MIG_REG -e MIG_AUTH -e MIG_STORE -v "$(dirname "$py_tmp"):/t:ro" -v "$(dirname "$reg_tmp"):/r:ro" -v "$(dirname "$auth_tmp"):/a:ro" -v "$(dirname "$store_tmp"):/s:ro" --entrypoint python3 "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" /t/"$(basename "$py_tmp")" 2>/dev/null || true)
+    spec=$(MIG_REG="$(basename "$reg_tmp")" MIG_AUTH="$(basename "$auth_tmp")" MIG_STORE="$(basename "$store_tmp")" docker run --rm --user "$(id -u):$(id -g)" -e MIG_REG -e MIG_AUTH -e MIG_STORE -v "$(dirname "$py_tmp"):/t:ro" -v "$(dirname "$reg_tmp"):/r:ro" -v "$(dirname "$auth_tmp"):/a:ro" -v "$(dirname "$store_tmp"):/s:ro" --entrypoint python3 "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit-v2:latest}" /t/"$(basename "$py_tmp")" 2>/dev/null || true)
     rm -f "$py_tmp"
     if [ -z "$spec" ]; then
         info "No new V1 registry API keys to connect (store already holds them)"
@@ -1379,7 +1463,7 @@ PYEOF
     local fix_tmp repair_ids rid
     fix_tmp="$(mktemp)"
     if [ -n "$spec" ] && docker exec --user 1000:1000 "$v2dev" opencode api credential.list > "$fix_tmp" 2>/dev/null; then
-        repair_ids=$(docker run --rm --user "$(id -u):$(id -g)" -v "$(dirname "$fix_tmp"):/s:ro" -v "$(dirname "$auth_tmp"):/a:ro" --entrypoint python3 "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" -c "
+        repair_ids=$(docker run --rm --user "$(id -u):$(id -g)" -v "$(dirname "$fix_tmp"):/s:ro" -v "$(dirname "$auth_tmp"):/a:ro" --entrypoint python3 "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit-v2:latest}" -c "
 import json
 try:
     store = json.load(open('/s/${fix_tmp##*/}'))
@@ -1476,7 +1560,7 @@ if changed:
 PYEOF
     if docker exec --user 1000:1000 "$v2dev" opencode api credential.list > "$fix_tmp" 2>/dev/null \
         && cp "$fix_tmp" "$(dirname "$fix_tmp")/store.json" \
-        && docker run --rm --user 0:0 -v "$(dirname "$prune_py"):/t:ro" -v "$(pwd)/admin-data-v2:/d" -v "$(dirname "$fix_tmp"):/s:ro" --entrypoint python3 "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit:v2}" /t/"$(basename "$prune_py")" 2>/dev/null | grep -q pruned; then
+        && docker run --rm --user 0:0 -v "$(dirname "$prune_py"):/t:ro" -v "$(pwd)/admin-data-v2:/d" -v "$(dirname "$fix_tmp"):/s:ro" --entrypoint python3 "${V2_IMAGE_REF:-ghcr.io/tryweb/ai-engkit-v2:latest}" /t/"$(basename "$prune_py")" 2>/dev/null | grep -q pruned; then
         ok "Migrated keys pruned from V2 registry file copy (V1 original untouched)"
     fi
     rm -f "$prune_py"
@@ -1561,6 +1645,10 @@ main() {
         esac
     done
     if [ "$to_v2" = "1" ]; then
+        # Normalize before anything can consult the target (backup DB
+        # snapshot helpers included): legacy operator refs to
+        # ghcr.io/tryweb/ai-engkit:<pin> target the new repository.
+        v2_normalize_image_ref
         if [ "$auto_migrate" = "1" ] && v2_migrate_needed; then
             v2_auto_migrate
         fi

@@ -110,7 +110,7 @@ Host `upgrade.sh` backups use `backup_<TIMESTAMP>/` and print the corresponding 
 
 ### V2 release line
 
-V2 (OpenCode 2 + OpenChamber 2) ships from the `v2` branch with disjoint `-v2` volumes and ports 8002/8082 — see the [V2 README](https://github.com/tryweb/ai-engkit/blob/v2/README.md) for install, host maintenance (`make`), and one-click rollback.
+V2 (OpenCode 2 + OpenChamber 2) ships from the separate [ai-engkit-v2 repository](https://github.com/tryweb/ai-engkit-v2) (`main` branch, image `ghcr.io/tryweb/ai-engkit-v2:latest`) with disjoint `-v2` volumes and ports 8002/8082 — see the [V2 README](https://github.com/tryweb/ai-engkit-v2/blob/main/README.md) for install, host maintenance (`make`), and one-click rollback. `upgrade.sh --to-v2` below targets that repository directly: it fetches the new V2 compose/`upgrade-v2.sh` from there (the V2 pair still lands as `docker-compose.v2.yml` + `.env.v2` in this directory, so the V1 rollback contract is unchanged), and the seeded `upgrade-v2.sh` upgrades the dual-layout directory in place on later runs.
 
 ### Upgrading V1 to V2 (standard procedure)
 

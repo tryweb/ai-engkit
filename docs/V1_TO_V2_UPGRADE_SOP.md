@@ -20,7 +20,7 @@ The Admin UI only **reports** eligibility. It never performs the switch.
 
 - [ ] V1 installation healthy (`docker compose ps`, chamber + admin answering).
 - [ ] Host has ≥ 5 GB free disk (upgrade copies all V1 data plus the V2 image).
-- [ ] V2 image reachable: `docker manifest inspect ghcr.io/tryweb/ai-engkit:v2`.
+- [ ] V2 image reachable: `docker manifest inspect ghcr.io/tryweb/ai-engkit-v2:latest` (the V2 line's own repository; the old `ghcr.io/tryweb/ai-engkit:v2` image is frozen).
 - [ ] A host-level restore point exists (PVE/VM snapshot) for disasters the
       script cannot roll back (e.g. host disk failure mid-copy).
 - [ ] Client impact assessed: default V2 ports are 8002/8082 (bookmarks,
@@ -70,7 +70,13 @@ What the script does, in order:
 2. Backup: compose/env/settings + `routing.json` + WAL-safe `opencode.db`
    snapshot into `backup_<TIMESTAMP>/`.
 3. Copy (never move) V1 state into `v2_*-v2` volumes. A configured single
-   overlay is validated against the V2 base and carried over.
+   overlay is validated against the V2 base and carried over. The V2 files
+   are written as `docker-compose.v2.yml` + `.env.v2` in this same
+   directory (content fetched from the new `tryweb/ai-engkit-v2`
+   repository, binds transformed to the `.v2` names; the V1
+   `docker-compose.yml` + `.env` stay untouched for rollback). The seeded
+   `upgrade-v2.sh` comes from that repository too and upgrades this
+   dual-layout directory in place on later runs.
 4. Start the V2 stack (`-p v2`), wait for admin `/healthz` and chamber `/`
    (up to ~5 min), then stop V1.
 5. On any failure: take V2 down and restart V1. V1 volumes were never
